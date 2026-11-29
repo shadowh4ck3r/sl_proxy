@@ -219,6 +219,7 @@ struct SignedOutProxiesView: View {
             signUpLine
         }
         .fixedSize(horizontal: false, vertical: true)
+        .macReadableWidth()
     }
 
     /// The real SL>_ logo image, the same asset the Home header uses (`Logo`; a dedicated `sl_logo`
@@ -288,12 +289,23 @@ private struct MapBanner: View {
     /// their regions when the area is taller or shorter than the picture.
     private var bandAspect: CGFloat { palette.mapImage == "proxy_map_dark" ? 0.62 : 0.74 }
 
+    /// The bundled maps are portrait phone pictures (under 900 px wide), soft in a Mac window.
+    /// A wide `<name>_mac` picture, when present, replaces them on the Mac only; it should keep
+    /// the continents in the same place so the chips still line up.
+    private var mapName: String {
+        #if targetEnvironment(macCatalyst)
+        let wide = palette.mapImage + "_mac"
+        if UIImage(named: wide) != nil { return wide }
+        #endif
+        return palette.mapImage
+    }
+
     var body: some View {
         GeometryReader { proxy in
             let size = proxy.size
             ZStack {
                 palette.background
-                Image(palette.mapImage)
+                Image(mapName)
                     .resizable()
                     .scaledToFill()
                     .frame(width: size.width, height: size.height)

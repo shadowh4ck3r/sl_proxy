@@ -48,18 +48,26 @@ struct AccountView: View {
                 } else {
                     Section {
                         TextField("Username or email", text: $identifier)
+                            #if !targetEnvironment(macCatalyst)
                             .textContentType(.username)
+                            #endif
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                         SecureField("Password", text: $password)
+                            #if !targetEnvironment(macCatalyst)
                             .textContentType(.password)
+                            #endif
                     } header: {
                         Text("SailorsLoot account")
                     } footer: {
                         if let message = account.errorMessage {
                             Text(message).foregroundStyle(.red)
                         } else {
+                            #if targetEnvironment(macCatalyst)
+                            Text("Use the account you created on sailorsloot.xyz. Your password is only sent to sailorsloot.xyz over HTTPS and is never stored; the app keeps a revocable login token in a private file in your Mac user folder.")
+                            #else
                             Text("Use the account you created on sailorsloot.xyz. Your password is only sent to sailorsloot.xyz over HTTPS and is never stored; the app keeps a revocable login token in the iOS Keychain.")
+                            #endif
                         }
                     }
                     Section {

@@ -18,6 +18,13 @@ IN_APP_LOGO_URL="${IN_APP_LOGO_URL:-https://sailorsloot.xyz/wp-content/uploads/2
 SPLASH_URL="${SPLASH_URL:-https://sailorsloot.xyz/wp-content/uploads/2026/11/3F225F46-B241-4748-8678-E162EA81C2EB.jpg}"
 # Dark-mode splash. Defaults to the light splash until a dedicated dark image URL is supplied.
 SPLASH_DARK_URL="${SPLASH_DARK_URL:-$SPLASH_URL}"
+# Optional Mac-only artwork (the Mac app falls back to a SwiftUI splash / the bundled phone maps):
+#   SPLASH_MAC_URL      landscape splash picture        -> Splash Mac image set
+#   MAP_DARK_MAC_URL    wide world map, dark appearance  -> proxy_map_dark_mac image set
+#   MAP_LIGHT_MAC_URL   wide world map, light appearance -> proxy_map_light_mac image set
+SPLASH_MAC_URL="${SPLASH_MAC_URL:-}"
+MAP_DARK_MAC_URL="${MAP_DARK_MAC_URL:-}"
+MAP_LIGHT_MAC_URL="${MAP_LIGHT_MAC_URL:-}"
 ICON_BACKGROUND="${ICON_BACKGROUND:-0F1014}"
 ICON_INSET="${ICON_INSET:-1.0}"
 
@@ -102,5 +109,22 @@ fetch_splash() { # url out
 fetch_splash "$SPLASH_URL" "$SPLASH_OUT"
 fetch_splash "$SPLASH_DARK_URL" "$SPLASH_DARK_OUT"
 [ -f "$SPLASH_OUT" ] && [ ! -f "$SPLASH_DARK_OUT" ] && cp "$SPLASH_OUT" "$SPLASH_DARK_OUT"
+
+# --- Optional Mac artwork ---------------------------------------------------------
+mac_imageset() { # url name filename
+  [ -n "$1" ] || return 0
+  local dir="$ASSETS/$2.imageset"
+  mkdir -p "$dir"
+  if download "$1" "$WORK/mac-src"; then
+    sips -s format png "$WORK/mac-src" --out "$dir/$3" >/dev/null 2>&1 || cp "$WORK/mac-src" "$dir/$3"
+    printf '{\n  "images" : [ { "filename" : "%s", "idiom" : "universal" } ],\n  "info" : { "author" : "xcode", "version" : 1 }\n}\n' "$3" > "$dir/Contents.json"
+    echo "Mac artwork written to $dir/$3"
+  else
+    echo "warning: could not download $2 from $1"
+  fi
+}
+mac_imageset "$SPLASH_MAC_URL" "SplashMac" "splash-mac.png"
+mac_imageset "$MAP_DARK_MAC_URL" "proxy_map_dark_mac" "proxy_map_dark_mac.png"
+mac_imageset "$MAP_LIGHT_MAC_URL" "proxy_map_light_mac" "proxy_map_light_mac.png"
 
 exit 0

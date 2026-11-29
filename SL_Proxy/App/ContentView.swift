@@ -60,6 +60,7 @@ struct ContentView: View {
         // Loads the cached (or bundled) bundle, then checks the server; later checks follow
         // UIApplication.didBecomeActiveNotification inside the manager.
         .task { ota.start(nodes: nodes, settings: settings, tunnel: tunnel) }
+        .macWindowColumn()
     }
 }
 
