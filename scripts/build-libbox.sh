@@ -69,6 +69,30 @@ for tool in gomobile gobind; do
 done
 echo "gomobile toolchain ready in $GOBIN"
 
+# Mac Catalyst: gomobile defaults to iOS 13.0, and clang rejects `-target ...-apple-ios13.0-macabi`
+# ("invalid version number"): macabi starts at iOS 13.1. build_libbox calls $GOBIN/gomobile
+# directly, so wrap it and force a valid -iosversion on `bind` (16.0 = macOS 13, the app's floor).
+case ",$LIBBOX_PLATFORM," in
+  *,maccatalyst,*)
+    GOMOBILE_IOSVERSION="${GOMOBILE_IOSVERSION:-16.0}"
+    if [ ! -x "$GOBIN/gomobile.real" ]; then mv "$GOBIN/gomobile" "$GOBIN/gomobile.real"; fi
+    cat > "$GOBIN/gomobile" <<WRAP
+#!/usr/bin/env bash
+real="\$(dirname "\$0")/gomobile.real"
+args=()
+for a in "\$@"; do
+  case "\$a" in -iosversion=*|--iosversion=*) ;; *) args+=("\$a") ;; esac
+done
+if [ "\${args[0]:-}" = "bind" ]; then
+  exec "\$real" bind -iosversion=$GOMOBILE_IOSVERSION "\${args[@]:1}"
+fi
+exec "\$real" "\${args[@]}"
+WRAP
+    chmod +x "$GOBIN/gomobile"
+    echo "gomobile wrapped: bind runs with -iosversion=$GOMOBILE_IOSVERSION"
+    ;;
+esac
+
 echo "Building Libbox for platform(s): $LIBBOX_PLATFORM"
 # Newer releases use `-target apple -platform <list>`; older ones only know `-target ios`.
 if ! go run ./cmd/internal/build_libbox -target apple -platform "$LIBBOX_PLATFORM"; then
@@ -76,8 +100,8 @@ if ! go run ./cmd/internal/build_libbox -target apple -platform "$LIBBOX_PLATFOR
     echo "Falling back to legacy build flags"
     go run ./cmd/internal/build_libbox -target ios
   else
-    echo "error: sing-box $SINGBOX_VERSION rejected -platform $LIBBOX_PLATFORM (see its message above)."
-    echo "       Set LIBBOX_PLATFORM to a value it lists, or SINGBOX_VERSION to a newer tag."
+    echo "error: the Libbox build for -platform $LIBBOX_PLATFORM failed (the first compiler error is above the package list)."
+    echo "       If the message mentions an unknown platform, set LIBBOX_PLATFORM to a value sing-box lists."
     exit 1
   fi
 fi
