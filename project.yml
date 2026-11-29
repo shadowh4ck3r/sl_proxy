@@ -103,3 +103,82 @@ targets:
         # CI passes SL_PROXY_EXTRA_SWIFT_CONDITIONS=REQUIRE_LIBBOX so an app built without the
         # sing-box core fails to compile (LocalProxyEngine.swift) instead of shipping. Empty locally.
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(SL_PROXY_EXTRA_SWIFT_CONDITIONS)
+
+  # ---------------------------------------------------------------------------------------------
+  # Mac Catalyst build (macOS 13+). Same sources as SL_Proxy, minus the cellular / carrier-profile
+  # UI (guarded with `targetEnvironment(macCatalyst)`). No Network Extension: the Mac build is the
+  # same loopback proxy, and macOS is pointed at it with the system proxy (Settings > Advanced &
+  # Pro > Mac System Proxy, or scripts/mac-system-proxy.sh). Needs no paid Apple Developer account:
+  # CI builds unsigned, scripts/package-mac.sh ad-hoc signs.
+  # Build: `make mac`  (xcodebuild -scheme SL_Proxy_Mac -destination 'generic/platform=macOS,variant=Mac Catalyst')
+  # ---------------------------------------------------------------------------------------------
+  SL_Proxy_Mac:
+    type: application
+    platform: iOS
+    sources:
+      - path: SL_Proxy
+        excludes:
+          - Info.plist
+          - SL_Proxy.entitlements
+      - Shared
+    dependencies:
+      - framework: Frameworks/Libbox.xcframework
+        embed: true
+        codeSign: true
+    info:
+      path: SL_ProxyMac/Info.plist
+      properties:
+        CFBundleDisplayName: SL_Proxy
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, pcm, yo, ha, ig, fr, es, ar, zh-Hans, ru, pt]
+        UIUserInterfaceStyle: Automatic
+        LSApplicationCategoryType: public.app-category.utilities
+        NSCameraUsageDescription: SL_Proxy uses the camera to scan QR codes for proxy configurations.
+        ITSAppUsesNonExemptEncryption: false
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        CFBundleURLTypes:
+          - CFBundleURLName: com.slproxy.userspace.mac.share-links
+            CFBundleTypeRole: Viewer
+            CFBundleURLSchemes:
+              - ss
+              - vmess
+              - vless
+              - trojan
+              - hysteria
+              - hysteria2
+              - hy2
+              - tuic
+              - socks
+              - socks5
+              - wireguard
+              - wg
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.slproxy.userspace.mac
+        PRODUCT_NAME: SL_Proxy
+        SUPPORTS_MACCATALYST: YES
+        DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        # Catalyst requires the iPad family; the iOS target stays iPhone-only.
+        TARGETED_DEVICE_FAMILY: "1,2"
+        MACOSX_DEPLOYMENT_TARGET: "13.0"
+        # Ad-hoc / unsigned: no team, no profile. The iCloud entitlement of the iOS target is a
+        # restricted entitlement and would make an ad-hoc Mac app fail to launch, so the Mac
+        # build uses its own (empty) entitlements file.
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+        DEVELOPMENT_TEAM: ""
+        PROVISIONING_PROFILE_SPECIFIER: ""
+        CODE_SIGN_ENTITLEMENTS: SL_ProxyMac/SL_Proxy-Mac.entitlements
+        # Not sandboxed: the app listens on a loopback port and exchanges files freely.
+        ENABLE_APP_SANDBOX: NO
+        ENABLE_HARDENED_RUNTIME: NO
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(SL_PROXY_EXTRA_SWIFT_CONDITIONS)
+        # Catalyst slice of the xcframework (scripts/build-libbox.sh with LIBBOX_PLATFORM=maccatalyst).
+        "FRAMEWORK_SEARCH_PATHS[sdk=macosx*]":
+          - $(inherited)
+          - $(SRCROOT)/Frameworks/Libbox.xcframework/ios-arm64_x86_64-maccatalyst

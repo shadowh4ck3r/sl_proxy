@@ -1,4 +1,6 @@
+#if !targetEnvironment(macCatalyst)
 import CoreTelephony
+#endif
 import Foundation
 import Network
 
@@ -148,6 +150,7 @@ struct CarrierDetection: Equatable {
     }
 }
 
+#if !targetEnvironment(macCatalyst)
 /// Reads the active SIM through `CTTelephonyNetworkInfo` and maps it to a `Carrier`.
 enum CarrierDetector {
     /// Value CoreTelephony returns for MCC and MNC on iOS 16.4+ instead of the real codes.
@@ -242,3 +245,4 @@ enum CarrierDetector {
         }
     }
 }
+#endif

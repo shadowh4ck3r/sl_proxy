@@ -1,4 +1,4 @@
-.PHONY: project assets libbox build ipa clean
+.PHONY: project assets libbox libbox-mac build ipa mac clean
 
 SCHEME ?= SL_Proxy
 PROJECT ?= SL_Proxy.xcodeproj
@@ -31,6 +31,17 @@ ipa: project
 		-destination 'generic/platform=iOS' -archivePath $(ARCHIVE) \
 		CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" -quiet
 	IPA_BASENAME=$(IPA_BASENAME) SIGNED_IPA_NAME=$(SIGNED_IPA_NAME) bash ./scripts/package-unsigned-ipa.sh
+
+## Build Libbox.xcframework with the Mac Catalyst slice (requires Go)
+libbox-mac:
+	LIBBOX_PLATFORM=maccatalyst bash ./scripts/build-libbox.sh
+
+## Mac Catalyst app: archive, ad-hoc sign, zip + dmg at build/mac/ (run `make libbox-mac` first)
+mac: project
+	xcodebuild archive -project $(PROJECT) -scheme SL_Proxy_Mac \
+		-destination 'generic/platform=macOS,variant=Mac Catalyst' -archivePath build/SL_Proxy_Mac.xcarchive \
+		CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO -quiet
+	bash ./scripts/package-mac.sh
 
 clean:
 	rm -rf build $(PROJECT)

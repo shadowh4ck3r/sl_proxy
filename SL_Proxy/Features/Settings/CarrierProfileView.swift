@@ -1,3 +1,5 @@
+#if !targetEnvironment(macCatalyst)
+// Cellular / carrier-profile UI. Excluded from the Mac Catalyst build (no SIM, no .mobileconfig).
 import SwiftUI
 
 /// Carrier Profile: what the SIM reports, which carrier the app matched (or the manual override),
@@ -249,3 +251,4 @@ private struct VerificationSection: View {
         return text
     }
 }
+#endif

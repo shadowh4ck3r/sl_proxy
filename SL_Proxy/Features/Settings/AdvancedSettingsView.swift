@@ -28,6 +28,13 @@ struct AdvancedSettingsView: View {
                     } label: {
                         Label("iCloud Backup", systemImage: "icloud")
                     }
+                    #if targetEnvironment(macCatalyst)
+                    NavigationLink {
+                        MacSystemProxyView()
+                    } label: {
+                        Label("Mac System Proxy", systemImage: "network")
+                    }
+                    #else
                     NavigationLink {
                         CarrierProfileView()
                     } label: {
@@ -38,6 +45,7 @@ struct AdvancedSettingsView: View {
                     } label: {
                         Label("Data Budget", systemImage: "gauge.medium")
                     }
+                    #endif
                     NavigationLink {
                         AutoSwitchSettingsView()
                     } label: {

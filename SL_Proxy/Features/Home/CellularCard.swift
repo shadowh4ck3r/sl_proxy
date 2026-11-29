@@ -1,3 +1,5 @@
+#if !targetEnvironment(macCatalyst)
+// Cellular / carrier-profile UI. Excluded from the Mac Catalyst build (no SIM, no .mobileconfig).
 import SwiftUI
 
 /// Home card for the carrier profile: detected SIM, the "Install Your Carrier Profile" button for
@@ -283,3 +285,4 @@ struct BudgetBar: View {
         return Brand.orange
     }
 }
+#endif

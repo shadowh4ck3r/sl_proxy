@@ -166,7 +166,9 @@ struct TacticalHomeView: View {
                 top
                 HStack(alignment: .top, spacing: 12) {
                     localProxyCard
+                    #if !targetEnvironment(macCatalyst)
                     TacticalCellularCard(verifier: tunnel.verifier)
+                    #endif
                 }
                 ActiveServerRow(showNodePicker: $showNodePicker)
                 HomeModePicker()
@@ -212,6 +214,7 @@ struct TacticalHomeView: View {
     }
 }
 
+#if !targetEnvironment(macCatalyst)
 private struct TacticalCellularCard: View {
     @ObservedObject var verifier: ProfileVerifier
 
@@ -227,6 +230,7 @@ private struct TacticalCellularCard: View {
         .bentoCard()
     }
 }
+#endif
 
 // MARK: - Clean Telemetry
 
@@ -357,7 +361,9 @@ struct TerminalHomeView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     statusLine
                     proxyLine
+                    #if !targetEnvironment(macCatalyst)
                     cellularLine
+                    #endif
                     serverLine
                     if tunnel.isConnected, let info = exitIP.info { exitLine(info) }
                     routingLine
@@ -408,6 +414,7 @@ struct TerminalHomeView: View {
             .font(Self.mono)
     }
 
+    #if !targetEnvironment(macCatalyst)
     private var cellularLine: some View {
         let state = tunnel.verifier.state
         let (text, color): (String, Color) = {
@@ -422,6 +429,7 @@ struct TerminalHomeView: View {
             + Text(text).foregroundColor(color))
             .font(Self.mono)
     }
+    #endif
 
     private var serverLine: some View {
         let node = nodes.activeNode

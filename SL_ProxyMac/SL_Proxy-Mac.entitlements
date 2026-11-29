@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- Mac Catalyst build: intentionally empty. No Network Extension, App Group or iCloud
+         entitlement (all need a paid Apple Developer account and a provisioning profile; an
+         ad-hoc signed app carrying one is killed at launch). The app is not sandboxed, so it
+         can listen on 127.0.0.1 without network.server / network.client keys. -->
+</dict>
+</plist>

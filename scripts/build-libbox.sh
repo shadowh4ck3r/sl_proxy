@@ -4,6 +4,8 @@
 #   SINGBOX_VERSION  git tag to build (default v1.11.15)
 #   GO_TOOLCHAIN     Go release to use, fetched automatically (default go1.23.10)
 #   FORCE_REBUILD=1  rebuild even if the framework already exists
+#   LIBBOX_PLATFORM  comma-separated sing-box platforms to build (default ios). The Mac Catalyst
+#                    build uses `maccatalyst`; `ios,maccatalyst` makes one framework for both.
 set -euo pipefail
 
 SINGBOX_VERSION="${SINGBOX_VERSION:-v1.11.15}"
@@ -11,9 +13,23 @@ export GOTOOLCHAIN="${GO_TOOLCHAIN:-go1.23.10}"
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT_DIR="$REPO_ROOT/Frameworks"
 OUT="$OUT_DIR/Libbox.xcframework"
+LIBBOX_PLATFORM="${LIBBOX_PLATFORM:-ios}"
 
-if [ -d "$OUT" ] && [ "${FORCE_REBUILD:-0}" != "1" ]; then
-  echo "Libbox.xcframework already present at $OUT (set FORCE_REBUILD=1 to rebuild)"
+# True when every requested platform has a slice in the xcframework at $1.
+slices_present() {
+  local dir="$1" p
+  for p in ${LIBBOX_PLATFORM//,/ }; do
+    case "$p" in
+      ios)         compgen -G "$dir/ios-arm64" >/dev/null ;;
+      maccatalyst) compgen -G "$dir/*maccatalyst*" >/dev/null ;;
+      macos)       compgen -G "$dir/macos-*" >/dev/null ;;
+      *)           true ;;
+    esac || return 1
+  done
+}
+
+if [ -d "$OUT" ] && [ "${FORCE_REBUILD:-0}" != "1" ] && slices_present "$OUT"; then
+  echo "Libbox.xcframework already present at $OUT with the $LIBBOX_PLATFORM slice (set FORCE_REBUILD=1 to rebuild)"
   exit 0
 fi
 
@@ -53,14 +69,28 @@ for tool in gomobile gobind; do
 done
 echo "gomobile toolchain ready in $GOBIN"
 
-echo "Building Libbox for iOS"
-# Newer releases use `-target apple -platform ios`; older ones use `-target ios`.
-if ! go run ./cmd/internal/build_libbox -target apple -platform ios; then
-  echo "Falling back to legacy build flags"
-  go run ./cmd/internal/build_libbox -target ios
+echo "Building Libbox for platform(s): $LIBBOX_PLATFORM"
+# Newer releases use `-target apple -platform <list>`; older ones only know `-target ios`.
+if ! go run ./cmd/internal/build_libbox -target apple -platform "$LIBBOX_PLATFORM"; then
+  if [ "$LIBBOX_PLATFORM" = "ios" ]; then
+    echo "Falling back to legacy build flags"
+    go run ./cmd/internal/build_libbox -target ios
+  else
+    echo "error: sing-box $SINGBOX_VERSION rejected -platform $LIBBOX_PLATFORM (see its message above)."
+    echo "       Set LIBBOX_PLATFORM to a value it lists, or SINGBOX_VERSION to a newer tag."
+    exit 1
+  fi
 fi
 
 [ -d Libbox.xcframework ] || { echo "Libbox.xcframework was not produced"; exit 1; }
+
+echo "Slices in the built xcframework:"
+ls -1 Libbox.xcframework | sed 's/^/  /'
+slices_present Libbox.xcframework || {
+  echo "error: the framework lacks a slice for $LIBBOX_PLATFORM (list above)."
+  echo "       If the slice name differs from the one project.yml expects, update FRAMEWORK_SEARCH_PATHS there."
+  exit 1
+}
 
 mkdir -p "$OUT_DIR"
 rm -rf "$OUT"

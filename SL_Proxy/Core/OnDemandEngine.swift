@@ -1,8 +1,12 @@
 import Combine
+#if !targetEnvironment(macCatalyst)
 import CoreTelephony
+#endif
 import Foundation
 import Network
+#if !targetEnvironment(macCatalyst)
 import SystemConfiguration.CaptiveNetwork
+#endif
 
 /// Evaluates the persisted `onDemandRules` whenever the network path changes and automatically
 /// starts or stops the proxy engine. Rules are matched top-to-bottom; the first match wins.
@@ -95,6 +99,9 @@ final class OnDemandEngine: ObservableObject {
     /// Current Wi-Fi SSID via CNCopyCurrentNetworkInfo (requires location permission or
     /// com.apple.developer.networking.wifi-info entitlement; returns nil when unavailable).
     private func currentSSID() -> String? {
+        #if targetEnvironment(macCatalyst)
+        return nil
+        #else
         guard let interfaces = CNCopySupportedInterfaces() as? [String] else { return nil }
         for iface in interfaces {
             if let info = CNCopyCurrentNetworkInfo(iface as CFString) as? [String: Any],
@@ -104,10 +111,14 @@ final class OnDemandEngine: ObservableObject {
             }
         }
         return nil
+        #endif
     }
 
     /// Carrier name from CoreTelephony (best-effort; returns nil on iOS 16.4+ without real codes).
     private func currentCarrierName() -> String? {
+        #if targetEnvironment(macCatalyst)
+        return nil
+        #else
         let info = CTTelephonyNetworkInfo()
         let providers = info.serviceSubscriberCellularProviders ?? [:]
         let dataKey = info.dataServiceIdentifier
@@ -115,5 +126,6 @@ final class OnDemandEngine: ObservableObject {
         let name = provider?.carrierName
         guard let name, !name.isEmpty, name != "--" else { return nil }
         return name
+        #endif
     }
 }

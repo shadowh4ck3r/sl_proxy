@@ -1,0 +1,62 @@
+name: Build Mac app
+
+on:
+  push:
+    branches:
+      - feature/mac-catalyst
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # GitHub's hosted macOS machine supplies Xcode; no Mac or paid Apple account is needed.
+    runs-on: macos-15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: 1.23.10
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Build Libbox framework (Mac Catalyst slice)
+        env:
+          LIBBOX_PLATFORM: maccatalyst
+        run: bash ./scripts/build-libbox.sh
+
+      - name: Prepare app assets and Xcode project
+        run: |
+          bash ./scripts/fetch-brand-assets.sh
+          xcodegen generate
+
+      - name: Archive Mac Catalyst app (unsigned)
+        env:
+          SL_PROXY_EXTRA_SWIFT_CONDITIONS: REQUIRE_LIBBOX
+        run: |
+          xcodebuild archive \
+            -project SL_Proxy.xcodeproj \
+            -scheme SL_Proxy_Mac \
+            -destination 'generic/platform=macOS,variant=Mac Catalyst' \
+            -archivePath build/SL_Proxy_Mac.xcarchive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            -quiet
+
+      - name: Ad-hoc sign, zip and make dmg
+        run: bash ./scripts/package-mac.sh
+
+      - name: Save Mac app
+        uses: actions/upload-artifact@v4
+        with:
+          name: SL-Proxy-Mac
+          path: |
+            build/mac/*.zip
+            build/mac/*.dmg
+          if-no-files-found: error
+          retention-days: 14

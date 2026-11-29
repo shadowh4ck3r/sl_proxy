@@ -1,3 +1,5 @@
+#if !targetEnvironment(macCatalyst)
+// Cellular / carrier-profile UI. Excluded from the Mac Catalyst build (no SIM, no .mobileconfig).
 import SwiftUI
 
 /// Data Budget: daily and monthly caps on the bytes proxied over cellular, what happens when they
@@ -145,3 +147,4 @@ private struct CapField: View {
         }
     }
 }
+#endif

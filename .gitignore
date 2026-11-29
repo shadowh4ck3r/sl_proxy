@@ -14,6 +14,7 @@ xcuserdata/
 SL_Proxy.xcodeproj/
 SL_Proxy/Info.plist
 SL_ProxyTunnel/Info.plist
+SL_ProxyMac/Info.plist
 
 # sing-box core (run `make libbox`)
 Frameworks/Libbox.xcframework/

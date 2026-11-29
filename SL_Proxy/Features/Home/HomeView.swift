@@ -101,7 +101,9 @@ struct HomeView: View {
                             UIPasteboard.general.string = tunnel.proxyEndpoint
                             nodes.toast = "Proxy address copied"
                         }
+                        #if !targetEnvironment(macCatalyst)
                         CellularCard(verifier: tunnel.verifier, budget: tunnel.budget, style: style)
+                        #endif
                         nodeCard
                         modeCard
                         // Moved to Settings. The OTA flag `hide_home_chart` (default true) decides:

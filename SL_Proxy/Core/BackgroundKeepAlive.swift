@@ -23,12 +23,18 @@ final class BackgroundKeepAlive: ObservableObject {
     private var observers: [NSObjectProtocol] = []
 
     func start() {
+        #if targetEnvironment(macCatalyst)
+        // macOS does not suspend the app when its window is hidden, so there is nothing to keep
+        // alive and no reason to hold an audio session (it would grab the Now Playing slot).
+        return
+        #else
         guard !isActive else { return }
         isActive = true
         lastProblem = nil
         beginBackgroundTask()
         startAudio()
         observe()
+        #endif
     }
 
     func stop() {
