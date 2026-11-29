@@ -65,11 +65,9 @@ private struct MacSplashView: View {
                     Color(red: 0.05, green: 0.04, blue: 0.03)
                     RadialGradient(colors: [Brand.gold.opacity(0.30), .clear],
                                    center: .center, startRadius: 0, endRadius: unit * 0.75)
-                    VStack(spacing: unit * 0.03) {
-                        BrandLogo(height: min(max(unit * 0.16, 72), 150))
-                        Text("SL_Proxy")
-                            .font(.system(size: min(max(unit * 0.05, 24), 46), weight: .bold))
-                            .foregroundColor(.white)
+                    // The logo says the name; no "SL_Proxy" caption next to it.
+                    VStack(spacing: unit * 0.04) {
+                        BrandLogo(height: min(max(unit * 0.22, 90), 190))
                         Text("Live SOCKS5 proxies, worldwide")
                             .font(.system(size: min(max(unit * 0.022, 12), 18)))
                             .foregroundColor(.white.opacity(0.6))

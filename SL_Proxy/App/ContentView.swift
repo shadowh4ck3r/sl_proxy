@@ -19,7 +19,12 @@ struct ContentView: View {
         tab == .home ? settings.value.fixedButtonPosition : !settings.value.showButtonOnlyInHomeTab
     }
 
-    var body: some View {
+    /// iPhone / iPad: the tab bar. Mac: a sidebar and a content column that uses the window.
+    @ViewBuilder
+    private var tabs: some View {
+        #if targetEnvironment(macCatalyst)
+        macShell
+        #else
         TabView(selection: $tab) {
             HomeView()
                 .tabItem { Label("Home", systemImage: "bolt.shield") }
@@ -37,6 +42,70 @@ struct ContentView: View {
                 .tabItem { Label("Settings", systemImage: "gearshape") }
                 .tag(AppTab.settings)
         }
+        #endif
+    }
+
+    #if targetEnvironment(macCatalyst)
+    private var macShell: some View {
+        HStack(spacing: 0) {
+            macSidebar
+            Divider()
+            ZStack {
+                Brand.background
+                macDetail
+                    .macReadableWidth(940)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var macSidebar: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            sidebarItem("Home", "bolt.shield", .home)
+            sidebarItem("Configs", "server.rack", .configs)
+            sidebarItem("Rules", "arrow.triangle.branch", .rules)
+            sidebarItem("Proxies", "globe", .proxies)
+            sidebarItem("Settings", "gearshape", .settings)
+            Spacer()
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, 20)
+        .frame(width: 210)
+        .frame(maxHeight: .infinity)
+        .background(.ultraThinMaterial)
+    }
+
+    private func sidebarItem(_ title: LocalizedStringKey, _ icon: String, _ target: AppTab) -> some View {
+        Button {
+            tab = target
+        } label: {
+            Label(title, systemImage: icon)
+                .font(.system(size: 15, weight: tab == target ? .semibold : .regular))
+                .foregroundStyle(tab == target ? Brand.orange : Color.primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 9)
+                .padding(.horizontal, 12)
+                .background(tab == target ? Brand.orange.opacity(0.15) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var macDetail: some View {
+        switch tab {
+        case .home: HomeView()
+        case .configs: ConfigsView()
+        case .rules: RulesView()
+        case .proxies: MarketView()
+        case .settings: SettingsView()
+        }
+    }
+    #endif
+
+    var body: some View {
+        tabs
         .tint(Brand.orange)
         .overlay { DraggableConnectOverlay(visible: connectButtonVisible) }
         .overlay(alignment: .top) {
@@ -60,7 +129,7 @@ struct ContentView: View {
         // Loads the cached (or bundled) bundle, then checks the server; later checks follow
         // UIApplication.didBecomeActiveNotification inside the manager.
         .task { ota.start(nodes: nodes, settings: settings, tunnel: tunnel) }
-        .macWindowColumn()
+        .macWindowSetup()
     }
 }
 

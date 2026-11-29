@@ -188,7 +188,19 @@ final class ICloudBackupStore: ObservableObject {
 
     /// Checks the account, pulls the latest remote snapshot and pushes the local data. Runs on
     /// init, when the app returns to the foreground and whenever the iCloud identity changes.
+    /// iCloud key-value storage needs the ubiquity-kvstore entitlement, which only a paid Apple
+    /// Developer account can provision. The ad-hoc signed Mac build has none, so the store does
+    /// nothing there (no sync attempts, no pushes) and the screen is not offered.
+    private static let unavailable: Bool = {
+        #if targetEnvironment(macCatalyst)
+        return true
+        #else
+        return false
+        #endif
+    }()
+
     func start() {
+        guard !Self.unavailable else { return }
         guard FileManager.default.ubiquityIdentityToken != nil else {
             status = .error(Self.noAccountMessage)
             return
@@ -246,6 +258,7 @@ final class ICloudBackupStore: ObservableObject {
     // MARK: - Local changes
 
     private func noteLocalChange() {
+        guard !Self.unavailable else { return }
         guard autoSync else { return }
         pushTask?.cancel()
         pushTask = Task { [weak self] in
@@ -264,6 +277,7 @@ final class ICloudBackupStore: ObservableObject {
     }
 
     private func push(force: Bool = false, history policy: HistoryPolicy = .never) {
+        guard !Self.unavailable else { return }
         guard FileManager.default.ubiquityIdentityToken != nil else {
             status = .error(Self.noAccountMessage)
             return

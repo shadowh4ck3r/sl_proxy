@@ -12,19 +12,14 @@ extension View {
         #endif
     }
 
-    /// Mac window chrome: the whole app becomes a centred column on the brand background instead of
-    /// a phone UI stretched over the window, and the window cannot shrink to a sliver. Raise
-    /// `maxWidth` to let the app use more of a large display. No effect on iOS.
+    /// Mac window setup: the window cannot shrink to a sliver. The layout itself is the sidebar
+    /// shell in `ContentView`. No effect on iOS.
     @ViewBuilder
-    func macWindowColumn(maxWidth: CGFloat = 1000) -> some View {
+    func macWindowSetup() -> some View {
         #if targetEnvironment(macCatalyst)
-        ZStack {
-            Brand.background
-            self.frame(maxWidth: maxWidth)
-        }
-        .onAppear {
+        self.onAppear {
             let scene = UIApplication.shared.connectedScenes.first { $0 is UIWindowScene } as? UIWindowScene
-            scene?.sizeRestrictions?.minimumSize = CGSize(width: 820, height: 620)
+            scene?.sizeRestrictions?.minimumSize = CGSize(width: 900, height: 640)
         }
         #else
         self

@@ -263,7 +263,13 @@ enum SingBoxConfigBuilder {
         // why only Rule / Global broke. So while that toggle is on, resolve those names with plain
         // UDP over the direct outbound instead (the user's Local DNS, or 1.1.1.1 when Local DNS is
         // "System").
+        #if targetEnvironment(macCatalyst)
+        // System Encrypted DNS (NEDNSSettingsManager) needs a paid-account entitlement: not offered on
+        // Mac, so a stale "on" value must never change how the engine resolves names.
+        let systemDNSInUse = false
+        #else
         let systemDNSInUse = UserDefaults.standard.bool(forKey: "systemEncryptedDNS")
+        #endif
         let dialResolver: String
         if !systemDNSInUse {
             dialResolver = "system"

@@ -218,6 +218,7 @@ private struct DNSSettingsView: View {
                         .font(.caption2)
                 }
 
+                #if !targetEnvironment(macCatalyst)
                 Section {
                     Toggle("System Encrypted DNS (No VPN Icon)", isOn: $systemDNSOn)
                         .disabled(systemDNS.isBusy)
@@ -237,11 +238,13 @@ private struct DNSSettingsView: View {
                     Text("Mirrors your Remote DNS into iOS as a DoH / DoT profile, so the whole system resolves over encrypted DNS without a VPN icon. Needs a DoH (https://) or DoT (tls://) Remote DNS. Reconnect after changing it so the proxy picks up the new setting.")
                         .font(.caption2)
                 }
+                #endif
             }
             .scrollContentBackground(.hidden)
         }
         .navigationTitle("DNS Settings")
         .navigationBarTitleDisplayMode(.inline)
+        #if !targetEnvironment(macCatalyst)
         .task { await systemDNS.refresh() }
         .onChange(of: systemDNSOn) { enabled in
             Task {
@@ -253,6 +256,7 @@ private struct DNSSettingsView: View {
             guard systemDNSOn else { return }
             Task { await systemDNS.apply(remoteDNS: value) }
         }
+        #endif
     }
 }
 

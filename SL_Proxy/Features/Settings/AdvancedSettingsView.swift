@@ -23,11 +23,13 @@ struct AdvancedSettingsView: View {
                     } label: {
                         Label("On Demand Settings", systemImage: "bolt.horizontal.circle")
                     }
+                    #if !targetEnvironment(macCatalyst)
                     NavigationLink {
                         ICloudBackupView()
                     } label: {
                         Label("iCloud Backup", systemImage: "icloud")
                     }
+                    #endif
                     #if targetEnvironment(macCatalyst)
                     NavigationLink {
                         MacSystemProxyView()
