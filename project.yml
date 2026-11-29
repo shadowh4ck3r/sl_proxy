@@ -121,6 +121,7 @@ targets:
           - Info.plist
           - SL_Proxy.entitlements
       - Shared
+      - SL_ProxyMac/GoRuntimeStubs.c
     dependencies:
       - framework: Frameworks/Libbox.xcframework
         embed: true
