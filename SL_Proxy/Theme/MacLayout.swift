@@ -26,3 +26,27 @@ extension View {
         #endif
     }
 }
+
+/// The card list of the Proxies screen. iPhone: one column, as before. Mac: as many columns as
+/// fit (cards are at least 460 pt wide), so a wide window is filled instead of stretching one card
+/// across the whole width.
+struct AdaptiveCardColumns<Content: View>: View {
+    private let content: Content
+
+    init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    var body: some View {
+        #if targetEnvironment(macCatalyst)
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 460), spacing: 12, alignment: .top)], spacing: 12) {
+            content
+        }
+        #else
+        LazyVStack(spacing: 12) {
+            content
+        }
+        #endif
+    }
+}
+

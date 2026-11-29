@@ -153,7 +153,7 @@ struct MarketView: View {
             .padding(.horizontal)
 
             ScrollView {
-                LazyVStack(spacing: 12) {
+                AdaptiveCardColumns {
                     ForEach(market.items) { item in
                         MarketProxyCard(listing: item)
                             .onTapGesture { selected = item }
@@ -180,7 +180,7 @@ struct MarketView: View {
 
     private var historyPane: some View {
         ScrollView {
-            LazyVStack(spacing: 12) {
+            AdaptiveCardColumns {
                 ForEach(market.history) { purchase in
                     PurchasedProxyCard(
                         purchase: purchase,

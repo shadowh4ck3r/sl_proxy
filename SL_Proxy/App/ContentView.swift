@@ -53,7 +53,6 @@ struct ContentView: View {
             ZStack {
                 Brand.background
                 macDetail
-                    .macReadableWidth(940)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
