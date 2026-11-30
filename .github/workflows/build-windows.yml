@@ -1,0 +1,57 @@
+name: Build Windows app
+
+on:
+  push:
+    branches:
+      - feature/windows
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Same sing-box core as the iOS and Mac apps.
+  SINGBOX_VERSION: 1.11.15
+
+jobs:
+  build:
+    # GitHub's hosted Windows machine builds the installer: no Windows PC needed.
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Download the sing-box engine (Windows x64)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force bin | Out-Null
+          $zip = "sing-box-$env:SINGBOX_VERSION-windows-amd64.zip"
+          Invoke-WebRequest "https://github.com/SagerNet/sing-box/releases/download/v$env:SINGBOX_VERSION/$zip" -OutFile $zip
+          Expand-Archive $zip -DestinationPath engine-tmp
+          Copy-Item "engine-tmp/sing-box-$env:SINGBOX_VERSION-windows-amd64/sing-box.exe" bin/sing-box.exe
+          .\bin\sing-box.exe version
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Run tests
+        run: npm test
+
+      - name: Build installer and portable app (unsigned)
+        run: npx electron-builder --win nsis portable --x64 --publish never
+
+      - name: Save Windows app
+        uses: actions/upload-artifact@v4
+        with:
+          name: SL-Proxy-Windows
+          path: windows/dist/*.exe
+          if-no-files-found: error
+          retention-days: 14

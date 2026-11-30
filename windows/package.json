@@ -1,0 +1,40 @@
+{
+  "name": "sl-proxy-windows",
+  "productName": "SL_Proxy",
+  "version": "0.1.0",
+  "description": "SL_Proxy for Windows: local sing-box proxy with the SailorsLoot account and live proxy market.",
+  "author": "SailorsLoot",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test",
+    "dist": "electron-builder --win nsis portable --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "33.2.0",
+    "electron-builder": "25.1.8"
+  },
+  "build": {
+    "appId": "com.slproxy.userspace.win",
+    "productName": "SL_Proxy",
+    "copyright": "SailorsLoot",
+    "directories": { "output": "dist", "buildResources": "assets" },
+    "files": ["main.js", "preload.js", "lib/**/*", "renderer/**/*", "assets/icon.png", "package.json"],
+    "extraResources": [{ "from": "bin/sing-box.exe", "to": "bin/sing-box.exe" }],
+    "win": {
+      "icon": "assets/icon.png",
+      "target": [
+        { "target": "nsis", "arch": ["x64"] },
+        { "target": "portable", "arch": ["x64"] }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "SL_Proxy-Setup-${version}.${ext}"
+    },
+    "portable": { "artifactName": "SL_Proxy-Portable-${version}.${ext}" }
+  }
+}
