@@ -297,7 +297,11 @@ final class NodeStore: ObservableObject {
     nonisolated private static func latency(of node: ProxyNode, isActive: Bool) async -> Int {
         // An expired purchase is dead whatever its gateway still answers.
         if node.isExpired { return -1 }
-        if isActive {
+        // SOCKS / HTTP servers are always measured the same way (TCP connect time), connected or
+        // not. The core's URL test adds a full proxy handshake and an HTTPS fetch on top, which is
+        // what pushed the connected server's ping to 1000 ms+.
+        let handshakeProbe = (node.kind == .socks || node.kind == .http) && !node.tls
+        if isActive, !handshakeProbe {
             switch await LatencyTester.realDelay() {
             case .delay(let ms): return ms
             case .unreachable: return -1

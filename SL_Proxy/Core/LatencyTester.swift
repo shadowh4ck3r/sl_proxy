@@ -168,7 +168,10 @@ private enum ProxyProbe {
         guard let port = NWEndpoint.Port(rawValue: UInt16(clamping: node.port)) else { throw Failure() }
         let parameters = NWParameters.tcp
         parameters.preferNoProxies = true
-        let connection = NWConnection(host: NWEndpoint.Host(node.server), port: port, using: parameters)
+        // Resolve the host name first, outside the timed part: while connected the system DNS goes
+        // through the proxy and a slow lookup was counted as ping.
+        let address = await resolvedAddress(node.server)
+        let connection = NWConnection(host: NWEndpoint.Host(address), port: port, using: parameters)
         // Guarantees every pending read finishes: cancelling the connection fails them.
         queue.asyncAfter(deadline: .now() + timeout) { connection.cancel() }
         defer { connection.cancel() }
@@ -194,6 +197,28 @@ private enum ProxyProbe {
               (200..<400).contains(code) else { throw Failure() }
 
         return connectMs
+    }
+
+    /// IP address text for `host` (unchanged for an IP literal or when the lookup fails).
+    private static func resolvedAddress(_ host: String) async -> String {
+        if IPv4Address(host) != nil || IPv6Address(host) != nil { return host }
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                var hints = addrinfo()
+                hints.ai_family = AF_UNSPEC
+                hints.ai_socktype = SOCK_STREAM
+                var result: UnsafeMutablePointer<addrinfo>?
+                guard getaddrinfo(host, nil, &hints, &result) == 0, let first = result else {
+                    continuation.resume(returning: host)
+                    return
+                }
+                defer { freeaddrinfo(result) }
+                var buffer = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                let status = getnameinfo(first.pointee.ai_addr, first.pointee.ai_addrlen,
+                                         &buffer, socklen_t(buffer.count), nil, 0, NI_NUMERICHOST)
+                continuation.resume(returning: status == 0 ? String(cString: buffer) : host)
+            }
+        }
     }
 
     // MARK: Protocol steps
