@@ -80,6 +80,9 @@ struct SettingsView: View {
                         NavigationLink { AdvancedSettingsView() } label: {
                             SettingsRow(title: "Advanced Settings", systemImage: "slider.horizontal.3")
                         }
+                        NavigationLink { UABrowserView() } label: {
+                            SettingsRow(title: "UA Browser", systemImage: "safari")
+                        }
                         NavigationLink { DiagnosticsView() } label: {
                             SettingsRow(title: "Diagnostics", systemImage: "waveform.path.ecg")
                         }
