@@ -175,6 +175,10 @@ private enum ProxyProbe {
 
         let started = DispatchTime.now()
         try await start(connection)
+        // The number shown is the TCP connect time (what V2Box lists as the ping). The handshake
+        // and the GET below only decide whether the server is alive; their several extra round
+        // trips to a distant server must not be counted, they inflated every ping to 1000 ms+.
+        let connectMs = max(1, Int((DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds) / 1_000_000))
 
         if node.kind == .socks {
             try await socks5Connect(connection, node: node)
@@ -189,8 +193,7 @@ private enum ProxyProbe {
               let code = Int(head.split(separator: " ").dropFirst().first ?? ""),
               (200..<400).contains(code) else { throw Failure() }
 
-        let elapsed = DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds
-        return max(1, Int(elapsed / 1_000_000))
+        return connectMs
     }
 
     // MARK: Protocol steps
