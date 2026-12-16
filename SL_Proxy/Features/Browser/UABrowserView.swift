@@ -13,6 +13,8 @@ final class UABrowserModel: ObservableObject {
     let webView: WKWebView
     @Published var isLoading = false
     @Published var currentURL = ""
+    @Published var exitInfo: ExitLocation?
+    @Published var isDetecting = false
     private var observers: [NSKeyValueObservation] = []
 
     init() {
@@ -36,6 +38,28 @@ final class UABrowserModel: ObservableObject {
         guard let url = URL(string: value) else { return }
         webView.load(URLRequest(url: url))
     }
+
+    /// Looks up where the exit IP is (through the same route the browser uses) and, when
+    /// `matchTimeZone` is on, makes every page see that time zone and date.
+    @MainActor
+    func refreshExit(matchTimeZone: Bool, reload: Bool) async {
+        isDetecting = true
+        exitInfo = await ExitLocation.detect()
+        isDetecting = false
+        applyTimeZone(matchTimeZone, reload: reload)
+    }
+
+    @MainActor
+    func applyTimeZone(_ enabled: Bool, reload: Bool) {
+        let controller = webView.configuration.userContentController
+        controller.removeAllUserScripts()
+        if enabled, let info = exitInfo {
+            controller.addUserScript(WKUserScript(source: info.spoofScript,
+                                                  injectionTime: .atDocumentStart,
+                                                  forMainFrameOnly: false))
+        }
+        if reload, webView.url != nil { webView.reloadFromOrigin() }
+    }
 }
 
 private struct UAWebViewHost: UIViewRepresentable {
@@ -50,6 +74,7 @@ struct UABrowserView: View {
     @StateObject private var model = UABrowserModel()
     @AppStorage("browserUAChoice") private var choice = "random"
     @AppStorage("browserUACustom") private var customUA = ""
+    @AppStorage("browserMatchTimezone") private var matchTimezone = true
     @State private var randomUA = UABrowserView.pickRandom()
     @State private var addressText = "https://whoer.net"
     @State private var didLoad = false
@@ -122,11 +147,15 @@ struct UABrowserView: View {
         .sheet(isPresented: $showUASheet) { uaSheet }
         .onAppear {
             applyUserAgent(reload: false)
-            if !didLoad {
-                didLoad = true
+            guard !didLoad else { return }
+            didLoad = true
+            Task {
+                // Find the exit's time zone first so the very first page already sees it.
+                await model.refreshExit(matchTimeZone: matchTimezone, reload: false)
                 model.load(addressText)
             }
         }
+        .onChange(of: matchTimezone) { _ in model.applyTimeZone(matchTimezone, reload: true) }
         .onChange(of: choice) { _ in applyUserAgent(reload: true) }
         .onChange(of: customUA) { _ in applyUserAgent(reload: true) }
         .onChange(of: randomUA) { _ in applyUserAgent(reload: true) }
@@ -169,6 +198,29 @@ struct UABrowserView: View {
                         .textSelection(.enabled)
                 } header: {
                     Text("In use")
+                }
+
+                Section {
+                    if let info = model.exitInfo {
+                        LabeledContent("IP", value: info.ip)
+                        if !info.place.isEmpty { LabeledContent("Location", value: info.place) }
+                        LabeledContent("Time zone", value: info.timeZoneID)
+                        LabeledContent("Local time", value: info.localTimeText)
+                    } else {
+                        Text(model.isDetecting ? "Detecting…" : "Could not detect the exit IP.")
+                            .foregroundStyle(.secondary)
+                    }
+                    Toggle("Match time zone to exit IP", isOn: $matchTimezone)
+                    Button(model.isDetecting ? "Detecting…" : "Detect again") {
+                        Task { await model.refreshExit(matchTimeZone: matchTimezone, reload: true) }
+                    }
+                    .disabled(model.isDetecting)
+                    .tint(Brand.orange)
+                } header: {
+                    Text("Exit IP")
+                } footer: {
+                    Text("Looked up through the same route as the browser. With the match on, pages in this browser see the exit's time zone and date instead of your phone's. An app cannot change the phone's own clock.")
+                        .font(.caption2)
                 }
 
                 Section {
