@@ -102,7 +102,7 @@ struct AutoSwitchSettingsView: View {
                             .tint(Brand.orange)
                         }
                     } footer: {
-                        Text("Tap \"Test All\" to measure TCP connect latency to each node right now. The engine uses its own internal test during operation.")
+                        Text("Tap \"Test All\" to ping each node right now, the same way the Configs list does. A node that does not answer shows timeout. The engine uses its own internal test during operation.")
                     .font(.caption2)
                     }
                 }
@@ -127,12 +127,21 @@ struct AutoSwitchSettingsView: View {
     private func latencyBadge(for id: UUID) -> some View {
         if let entry = latencies[id] {
             if let ms = entry {
-                Text("\(ms) ms")
-                    .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(latencyColor(ms).opacity(0.18), in: Capsule())
-                    .foregroundStyle(latencyColor(ms))
+                if ms < 0 {
+                    Text("timeout")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.red.opacity(0.18), in: Capsule())
+                        .foregroundStyle(.red)
+                } else {
+                    Text("\(ms) ms")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(latencyColor(ms).opacity(0.18), in: Capsule())
+                        .foregroundStyle(latencyColor(ms))
+                }
             } else {
                 ProgressView().scaleEffect(0.7)
             }
@@ -156,16 +165,9 @@ struct AutoSwitchSettingsView: View {
         defer { isTesting = false }
         // Mark all as "testing" (nil)
         for node in nodes.nodes { latencies[node.id] = .some(nil) }
-        await withTaskGroup(of: (UUID, Int?).self) { group in
-            for node in nodes.nodes {
-                group.addTask {
-                    let ms = await LatencyTester.measure(host: node.server, port: node.port)
-                    return (node.id, ms)
-                }
-            }
-            for await (id, ms) in group {
-                latencies[id] = .some(ms)
-            }
-        }
+        // Same probe as the Configs list (proxy handshake with the credentials), not a bare TCP
+        // connect: a gateway accepts the connection even when the server behind it is dead.
+        await nodes.testAll()
+        for node in nodes.nodes { latencies[node.id] = .some(node.latencyMs ?? -1) }
     }
 }
