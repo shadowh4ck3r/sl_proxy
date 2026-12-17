@@ -6,6 +6,8 @@ struct ExitLocation: Equatable {
     let city: String
     let country: String
     let timeZoneID: String
+    let latitude: Double
+    let longitude: Double
 
     var place: String {
         [city, country].filter { !$0.isEmpty }.joined(separator: ", ")
@@ -46,7 +48,10 @@ struct ExitLocation: Equatable {
         guard !ip.isEmpty, let id = zoneID, TimeZone(identifier: id) != nil else { return nil }
         let city = (object["city"] as? String) ?? ""
         let country = (object["country"] as? String) ?? (object["country_name"] as? String) ?? ""
-        return ExitLocation(ip: ip, city: city, country: country, timeZoneID: id)
+        let latitude = (object["latitude"] as? Double) ?? 0
+        let longitude = (object["longitude"] as? Double) ?? 0
+        return ExitLocation(ip: ip, city: city, country: country, timeZoneID: id,
+                            latitude: latitude, longitude: longitude)
     }
 
     /// JavaScript run in every page before its own scripts, so the page sees the exit's time zone
@@ -54,6 +59,70 @@ struct ExitLocation: Equatable {
     var spoofScript: String {
         Self.scriptTemplate.replacingOccurrences(of: "__TZ__", with: timeZoneID)
     }
+
+    var hasCoordinates: Bool { latitude != 0 || longitude != 0 }
+
+    /// JavaScript that answers the page's location requests with the exit IP's position.
+    var geoScript: String {
+        Self.geoTemplate
+            .replacingOccurrences(of: "__LAT__", with: String(latitude))
+            .replacingOccurrences(of: "__LON__", with: String(longitude))
+    }
+
+    /// JavaScript that stops WebRTC from revealing the phone's real address: only relayed
+    /// connections are allowed, so no local or public address is gathered.
+    static let webRTCScript = #"""
+(function () {
+  try {
+    ["RTCPeerConnection", "webkitRTCPeerConnection"].forEach(function (name) {
+      var Orig = window[name];
+      if (!Orig) { return; }
+      var Wrapped = function (config, constraints) {
+        var c = {};
+        if (config) { for (var k in config) { c[k] = config[k]; } }
+        c.iceTransportPolicy = "relay";
+        return new Orig(c, constraints);
+      };
+      Wrapped.prototype = Orig.prototype;
+      Wrapped.generateCertificate = Orig.generateCertificate;
+      window[name] = Wrapped;
+    });
+  } catch (e) {}
+})();
+"""#
+
+    private static let geoTemplate = #"""
+(function () {
+  var LAT = __LAT__, LON = __LON__;
+  try {
+    var jitter = function () { return (Math.random() - 0.5) * 0.0004; };
+    var position = function () {
+      return {
+        coords: { latitude: LAT + jitter(), longitude: LON + jitter(), accuracy: 30, altitude: null, altitudeAccuracy: null, heading: null, speed: null },
+        timestamp: Date.now()
+      };
+    };
+    var geo = {
+      getCurrentPosition: function (ok) {
+        if (typeof ok === "function") { setTimeout(function () { ok(position()); }, 60); }
+      },
+      watchPosition: function (ok) {
+        if (typeof ok === "function") { setTimeout(function () { ok(position()); }, 60); }
+        return setInterval(function () { if (typeof ok === "function") { ok(position()); } }, 5000);
+      },
+      clearWatch: function (id) { clearInterval(id); }
+    };
+    Object.defineProperty(navigator, "geolocation", { get: function () { return geo; }, configurable: true });
+    if (navigator.permissions && navigator.permissions.query) {
+      var query = navigator.permissions.query.bind(navigator.permissions);
+      navigator.permissions.query = function (d) {
+        if (d && d.name === "geolocation") { return Promise.resolve({ state: "granted", onchange: null }); }
+        return query(d);
+      };
+    }
+  } catch (e) {}
+})();
+"""#
 
     private static let scriptTemplate = #"""
 (function () {

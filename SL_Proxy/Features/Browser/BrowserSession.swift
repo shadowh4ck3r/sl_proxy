@@ -1,0 +1,218 @@
+import SwiftUI
+import WebKit
+
+/// Keys of the browser's settings (stored in UserDefaults).
+enum BrowserPref {
+    static let homePage = "browser.homePage"
+    static let engine = "browser.engine"
+    static let userAgent = "browser.userAgent"
+    static let customUA = "browser.customUserAgent"
+    static let desktop = "browser.desktopByDefault"
+    static let spoofGPS = "browser.spoofGPS"
+    static let webRTC = "browser.protectWebRTC"
+    static let timezone = "browser.matchTimezone"
+}
+
+/// The open tabs and everything shared between them. Lives as long as the app, so tabs stay open
+/// when the user leaves the browser screen and comes back.
+final class BrowserSession: ObservableObject {
+    static let shared = BrowserSession()
+
+    static let presets: [UserAgentPreset] = [
+        .safariMobile, .chromeAndroid, .chromeDesktop, .safariDesktop, .firefoxDesktop, .edgeDesktop
+    ]
+
+    static let engines: [(id: String, title: String, base: String)] = [
+        ("duckduckgo", "DuckDuckGo", "https://duckduckgo.com/?q="),
+        ("google", "Google", "https://www.google.com/search?q="),
+        ("bing", "Bing", "https://www.bing.com/search?q=")
+    ]
+
+    @Published var tabs: [BrowserTab] = []
+    @Published var currentID: UUID?
+    @Published var exitInfo: ExitLocation?
+    @Published var isDetecting = false
+
+    private let defaults = UserDefaults.standard
+    private var randomPreset: UserAgentPreset = BrowserSession.presets.randomElement() ?? .safariMobile
+    private var started = false
+    private var appliedSignature = ""
+
+    init() {
+        defaults.register(defaults: [
+            BrowserPref.homePage: "https://duckduckgo.com",
+            BrowserPref.engine: "duckduckgo",
+            BrowserPref.userAgent: "system",
+            BrowserPref.customUA: "",
+            BrowserPref.desktop: false,
+            BrowserPref.spoofGPS: true,
+            BrowserPref.webRTC: true,
+            BrowserPref.timezone: true
+        ])
+        appliedSignature = signature()
+    }
+
+    var current: BrowserTab? {
+        tabs.first { $0.id == currentID }
+    }
+
+    var homePage: String {
+        defaults.string(forKey: BrowserPref.homePage) ?? "https://duckduckgo.com"
+    }
+
+    /// Turns what was typed into a page address, or into a search.
+    static func resolve(_ text: String) -> URL? {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return nil }
+        if value.contains("://"), let url = URL(string: value) { return url }
+        if !value.contains(" "), value.contains("."), let url = URL(string: "https://" + value) { return url }
+        let id = UserDefaults.standard.string(forKey: BrowserPref.engine) ?? "duckduckgo"
+        let base = engines.first { $0.id == id }?.base ?? engines[0].base
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&=+#")
+        let query = value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
+        return URL(string: base + query)
+    }
+
+    // MARK: Start-up and exit lookup
+
+    @MainActor
+    func bootstrap() async {
+        guard !started else { return }
+        started = true
+        // Find the exit's location first so the very first page already sees it.
+        if defaults.bool(forKey: BrowserPref.spoofGPS) || defaults.bool(forKey: BrowserPref.timezone) {
+            await detectExit()
+        }
+        openTab(homePage)
+    }
+
+    @MainActor
+    func detectExit() async {
+        isDetecting = true
+        exitInfo = await ExitLocation.detect()
+        isDetecting = false
+        refreshScripts()
+    }
+
+    // MARK: Tabs
+
+    @discardableResult
+    func openTab(_ address: String? = nil, isPrivate: Bool = false,
+                 configuration: WKWebViewConfiguration? = nil) -> BrowserTab {
+        let config = configuration ?? makeConfiguration(isPrivate: isPrivate)
+        if configuration != nil { install(on: config.userContentController) }
+        let tab = BrowserTab(configuration: config, isPrivate: isPrivate,
+                             desktop: defaults.bool(forKey: BrowserPref.desktop), session: self)
+        applyAgent(to: tab)
+        tabs.append(tab)
+        currentID = tab.id
+        if let address, !address.isEmpty { tab.load(address) }
+        return tab
+    }
+
+    func select(_ tab: BrowserTab) {
+        currentID = tab.id
+    }
+
+    func close(_ tab: BrowserTab) {
+        guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+        tabs.remove(at: index)
+        if tabs.isEmpty {
+            openTab(homePage)
+        } else if currentID == tab.id {
+            currentID = tabs[min(index, tabs.count - 1)].id
+        }
+    }
+
+    func closeAll() {
+        tabs.removeAll()
+        openTab(homePage)
+    }
+
+    func toggleDesktop(_ tab: BrowserTab) {
+        tab.desktopMode.toggle()
+        applyAgent(to: tab)
+        tab.webView.reloadFromOrigin()
+    }
+
+    // MARK: Settings
+
+    /// Applies changed settings to every tab, and reloads the open page when something changed.
+    func applySettings() {
+        let now = signature()
+        guard now != appliedSignature else { return }
+        appliedSignature = now
+        for tab in tabs { applyAgent(to: tab) }
+        refreshScripts()
+        reloadCurrent()
+    }
+
+    func reloadCurrent() {
+        if let tab = current, tab.webView.url != nil { tab.webView.reloadFromOrigin() }
+    }
+
+    func reshuffleUserAgent() {
+        randomPreset = BrowserSession.presets.randomElement() ?? randomPreset
+        for tab in tabs { applyAgent(to: tab) }
+        reloadCurrent()
+    }
+
+    private func signature() -> String {
+        [BrowserPref.userAgent, BrowserPref.customUA, BrowserPref.spoofGPS,
+         BrowserPref.webRTC, BrowserPref.timezone, BrowserPref.desktop]
+            .map { "\(defaults.object(forKey: $0) ?? "")" }
+            .joined(separator: "|")
+    }
+
+    // MARK: User-Agent and page scripts
+
+    func applyAgent(to tab: BrowserTab) {
+        tab.webView.customUserAgent = userAgentString(desktop: tab.desktopMode)
+    }
+
+    private func userAgentString(desktop: Bool) -> String? {
+        let choice = defaults.string(forKey: BrowserPref.userAgent) ?? "system"
+        if choice == "system" { return nil }
+        if choice == "custom" {
+            let text = (defaults.string(forKey: BrowserPref.customUA) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? nil : text
+        }
+        var preset: UserAgentPreset? = choice == "random" ? randomPreset : UserAgentPreset(rawValue: choice)
+        if desktop, let chosen = preset {
+            switch chosen {
+            case .safariMobile: preset = .safariDesktop
+            case .chromeAndroid: preset = .chromeDesktop
+            default: break
+            }
+        }
+        return preset?.value
+    }
+
+    private func makeConfiguration(isPrivate: Bool) -> WKWebViewConfiguration {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = isPrivate ? WKWebsiteDataStore.nonPersistent() : WKWebsiteDataStore.default()
+        configuration.allowsInlineMediaPlayback = true
+        install(on: configuration.userContentController)
+        return configuration
+    }
+
+    func refreshScripts() {
+        for tab in tabs { install(on: tab.webView.configuration.userContentController) }
+    }
+
+    private func install(on controller: WKUserContentController) {
+        controller.removeAllUserScripts()
+        var sources: [String] = []
+        if defaults.bool(forKey: BrowserPref.webRTC) { sources.append(ExitLocation.webRTCScript) }
+        if let info = exitInfo {
+            if defaults.bool(forKey: BrowserPref.timezone) { sources.append(info.spoofScript) }
+            if defaults.bool(forKey: BrowserPref.spoofGPS), info.hasCoordinates { sources.append(info.geoScript) }
+        }
+        for source in sources {
+            controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart,
+                                                  forMainFrameOnly: false))
+        }
+    }
+}
