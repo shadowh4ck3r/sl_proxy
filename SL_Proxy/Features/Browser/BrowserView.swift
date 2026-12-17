@@ -41,6 +41,7 @@ private struct BrowserScreen: View {
     @ObservedObject var session: BrowserSession
     @ObservedObject var tab: BrowserTab
     @ObservedObject private var store = BrowserStore.shared
+    @ObservedObject private var downloads = DownloadManager.shared
     let close: () -> Void
 
     @State private var addressText = ""
@@ -51,10 +52,13 @@ private struct BrowserScreen: View {
     @State private var showHistory = false
     @State private var showSettings = false
     @State private var showClear = false
+    @State private var showDownloads = false
+    @State private var showPasswords = false
 
     var body: some View {
         VStack(spacing: 0) {
             addressBar
+            if tab.hasLoginForm, !tab.loginChoices.isEmpty { autofillBar }
             ZStack(alignment: .top) {
                 WebViewHost(webView: tab.webView)
                 if tab.isLoading {
@@ -64,6 +68,7 @@ private struct BrowserScreen: View {
             }
             bottomBar
         }
+        .overlay(alignment: .bottom) { toastView }
         .onAppear { addressText = tab.urlString }
         .onChange(of: tab.urlString) { newValue in
             if !addressFocused { addressText = newValue }
@@ -72,8 +77,67 @@ private struct BrowserScreen: View {
         .sheet(isPresented: $showMenu) { menuSheet }
         .sheet(isPresented: $showBookmarks) { BookmarksSheet(tab: tab) }
         .sheet(isPresented: $showHistory) { HistorySheet(tab: tab) }
+        .sheet(isPresented: $showDownloads) { DownloadsSheet() }
+        .sheet(isPresented: $showPasswords) { PasswordsSheet() }
+        .alert("Save password?",
+               isPresented: Binding(get: { session.pendingLogin != nil },
+                                    set: { if !$0 { session.pendingLogin = nil } }),
+               presenting: session.pendingLogin) { login in
+            Button("Save") {
+                PasswordVault.shared.save(host: login.host, username: login.username, password: login.password)
+                session.pendingLogin = nil
+            }
+            Button("Not now", role: .cancel) { session.pendingLogin = nil }
+        } message: { login in
+            Text(login.username.isEmpty ? "Save the password for \(login.host)?"
+                                        : "Save the password for \(login.username) on \(login.host)?")
+        }
         .sheet(isPresented: $showSettings, onDismiss: { session.applySettings() }) {
             BrowserSettingsView(session: session)
+        }
+    }
+
+    // MARK: Autofill and messages
+
+    private var autofillBar: some View {
+        Group {
+            if tab.loginChoices.count == 1, let login = tab.loginChoices.first {
+                Button { Task { await session.fill(login, in: tab) } } label: {
+                    fillLabel("Fill password for \(login.username.isEmpty ? login.host : login.username)")
+                }
+            } else {
+                Menu {
+                    ForEach(tab.loginChoices) { login in
+                        Button(login.username.isEmpty ? login.host : login.username) {
+                            Task { await session.fill(login, in: tab) }
+                        }
+                    }
+                } label: { fillLabel("Fill saved password") }
+            }
+        }
+        .tint(Brand.orange)
+        .padding(.bottom, 6)
+    }
+
+    private func fillLabel(_ title: String) -> some View {
+        Label(title, systemImage: "key.fill")
+            .font(.footnote.weight(.semibold))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(Capsule().fill(Color.white.opacity(0.1)))
+    }
+
+    @ViewBuilder
+    private var toastView: some View {
+        if let message = session.toast {
+            Text(message)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .background(Capsule().fill(Color.black.opacity(0.85)))
+                .overlay(Capsule().stroke(Color.orange.opacity(0.6), lineWidth: 1))
+                .padding(.bottom, 74)
         }
     }
 
@@ -197,6 +261,11 @@ private struct BrowserScreen: View {
                 Section {
                     Button { switchSheet { showBookmarks = true } } label: { Label("Bookmarks", systemImage: "book") }
                     Button { switchSheet { showHistory = true } } label: { Label("History", systemImage: "clock") }
+                    Button { switchSheet { showDownloads = true } } label: {
+                        Label(downloads.active.isEmpty ? "Downloads" : "Downloads (\(downloads.active.count))",
+                              systemImage: "arrow.down.circle")
+                    }
+                    Button { switchSheet { showPasswords = true } } label: { Label("Passwords", systemImage: "key") }
                 }
                 Section {
                     Button(role: .destructive) { showClear = true } label: {
@@ -374,6 +443,8 @@ private struct HistorySheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var showClear = false
+    @State private var collapsed: Set<Date> = []
+    @State private var dayToClear: Date?
 
     private var groups: [(day: Date, items: [HistoryEntry])] {
         let text = query.trimmingCharacters(in: .whitespaces).lowercased()
@@ -393,22 +464,51 @@ private struct HistorySheet: View {
                 }
                 ForEach(groups, id: \.day) { group in
                     Section {
-                        ForEach(group.items) { entry in
-                            Button {
-                                tab.load(entry.url)
-                                dismiss()
-                            } label: {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(entry.title).lineLimit(1)
-                                    Text(entry.url)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
+                        if !collapsed.contains(group.day) {
+                            ForEach(group.items) { entry in
+                                Button {
+                                    tab.load(entry.url)
+                                    dismiss()
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(entry.title).lineLimit(1)
+                                        Text(entry.url)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                    Button(role: .destructive) {
+                                        store.removeHistory(entry.id)
+                                    } label: {
+                                        Label("Delete", systemImage: "trash")
+                                    }
                                 }
                             }
                         }
                     } header: {
-                        Text(group.day, style: .date)
+                        HStack {
+                            Button {
+                                if collapsed.contains(group.day) {
+                                    collapsed.remove(group.day)
+                                } else {
+                                    collapsed.insert(group.day)
+                                }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: collapsed.contains(group.day) ? "chevron.right" : "chevron.down")
+                                        .font(.caption.weight(.bold))
+                                    Text(group.day, style: .date)
+                                    Text("(\(group.items.count))")
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            Spacer()
+                            Button { dayToClear = group.day } label: { Image(systemName: "trash") }
+                        }
+                        .textCase(nil)
+                        .tint(Brand.orange)
                     }
                 }
             }
@@ -426,6 +526,16 @@ private struct HistorySheet: View {
                         .tint(Brand.orange)
                 }
             }
+            .confirmationDialog("Delete the history for this day?",
+                                isPresented: Binding(get: { dayToClear != nil },
+                                                     set: { if !$0 { dayToClear = nil } }),
+                                titleVisibility: .visible) {
+                Button("Delete day", role: .destructive) {
+                    if let day = dayToClear { store.clearHistory(on: day) }
+                    dayToClear = nil
+                }
+                Button("Cancel", role: .cancel) { dayToClear = nil }
+            }
             .confirmationDialog("Clear history", isPresented: $showClear, titleVisibility: .visible) {
                 Button("Last hour", role: .destructive) {
                     store.clearHistory(since: Date().addingTimeInterval(-3600))
@@ -437,6 +547,147 @@ private struct HistorySheet: View {
                 Button("Cancel", role: .cancel) {}
             }
         }
+    }
+}
+
+// MARK: - Downloads and passwords
+
+private struct DownloadRow: View {
+    @ObservedObject var item: DownloadItem
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(item.filename).lineLimit(1)
+            ProgressView(value: item.progress)
+                .tint(Brand.orange)
+        }
+    }
+}
+
+private struct DownloadsSheet: View {
+    @ObservedObject private var downloads = DownloadManager.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmDelete = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if downloads.active.isEmpty && downloads.saved.isEmpty {
+                    Text("No downloads yet. Files you download in the browser appear here.")
+                        .foregroundStyle(.secondary)
+                }
+                if !downloads.active.isEmpty {
+                    Section("In progress") {
+                        ForEach(downloads.active) { item in DownloadRow(item: item) }
+                    }
+                }
+                if !downloads.saved.isEmpty {
+                    Section("Saved") {
+                        ForEach(downloads.saved, id: \.self) { url in
+                            ShareLink(item: url) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(url.lastPathComponent).lineLimit(1)
+                                    Text(downloads.size(of: url))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        .onDelete { offsets in
+                            let urls = offsets.map { downloads.saved[$0] }
+                            urls.forEach { downloads.delete($0) }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Downloads")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("Delete all") { confirmDelete = true }
+                        .tint(Brand.orange)
+                        .disabled(downloads.saved.isEmpty)
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("Done") { dismiss() }
+                        .tint(Brand.orange)
+                }
+            }
+            .confirmationDialog("Delete all downloaded files?", isPresented: $confirmDelete,
+                                titleVisibility: .visible) {
+                Button("Delete all", role: .destructive) { downloads.deleteAll() }
+                Button("Cancel", role: .cancel) {}
+            }
+        }
+    }
+}
+
+private struct PasswordsSheet: View {
+    @ObservedObject private var vault = PasswordVault.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var unlocked = false
+    @State private var notice = ""
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if unlocked { list } else { locked }
+            }
+            .navigationTitle("Passwords")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("Done") { dismiss() }
+                        .tint(Brand.orange)
+                }
+            }
+        }
+        .task { unlocked = await PasswordVault.authenticate(reason: "Unlock your saved passwords") }
+    }
+
+    private var locked: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "lock.fill").font(.largeTitle)
+            Text("Your passwords are locked.")
+            Button("Unlock") {
+                Task { unlocked = await PasswordVault.authenticate(reason: "Unlock your saved passwords") }
+            }
+            .tint(Brand.orange)
+        }
+    }
+
+    private var list: some View {
+        List {
+            if vault.logins.isEmpty {
+                Text("No saved passwords. When you sign in to a site, the browser offers to save it.")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(vault.logins) { login in
+                Button { copy(login) } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(login.host)
+                        Text(login.username.isEmpty ? "No username" : login.username)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .onDelete { offsets in
+                let items = offsets.map { vault.logins[$0] }
+                items.forEach { vault.delete($0) }
+            }
+            if !notice.isEmpty {
+                Text(notice).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func copy(_ login: SavedLogin) {
+        guard let password = vault.password(for: login) else { return }
+        UIPasteboard.general.setItems([[UIPasteboard.typeAutomatic: password]],
+                                      options: [.expirationDate: Date().addingTimeInterval(60),
+                                                .localOnly: true])
+        notice = "Password for \(login.host) copied. It leaves the clipboard in 60 seconds."
     }
 }
 
@@ -454,6 +705,7 @@ private struct BrowserSettingsView: View {
     @AppStorage(BrowserPref.spoofGPS) private var spoofGPS = true
     @AppStorage(BrowserPref.webRTC) private var webRTC = true
     @AppStorage(BrowserPref.timezone) private var matchTimezone = true
+    @AppStorage(BrowserPref.savePasswords) private var savePasswords = true
     @State private var notice = ""
 
     var body: some View {
@@ -504,6 +756,7 @@ private struct BrowserSettingsView: View {
                     Toggle("Spoof GPS to the exit IP", isOn: $spoofGPS)
                     Toggle("Match time zone to the exit IP", isOn: $matchTimezone)
                     Toggle("WebRTC protection", isOn: $webRTC)
+                    Toggle("Offer to save passwords", isOn: $savePasswords)
                     if let info = session.exitInfo {
                         LabeledContent("IP", value: info.ip)
                         if !info.place.isEmpty { LabeledContent("Location", value: info.place) }

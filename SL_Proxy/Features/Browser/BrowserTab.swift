@@ -13,6 +13,8 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     @Published var canGoBack = false
     @Published var canGoForward = false
     @Published var desktopMode: Bool
+    @Published var hasLoginForm = false
+    @Published var loginChoices: [SavedLogin] = []
     weak var session: BrowserSession?
     private var observers: [NSKeyValueObservation] = []
 
@@ -68,14 +70,58 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
             decisionHandler(.cancel, preferences)
             return
         }
+        if navigationAction.shouldPerformDownload {
+            decisionHandler(.download, preferences)
+            return
+        }
         preferences.preferredContentMode = desktopMode ? .desktop : .mobile
         decisionHandler(.allow, preferences)
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        hasLoginForm = false
+        loginChoices = []
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if !isPrivate {
             BrowserStore.shared.record(title: webView.title ?? "", url: webView.url?.absoluteString ?? "")
         }
+        refreshLoginState()
+    }
+
+    /// Looks for a login form and for saved logins that match this site.
+    func refreshLoginState() {
+        webView.evaluateJavaScript("!!document.querySelector('input[type=password]')") { [weak self] result, _ in
+            guard let self else { return }
+            let found = (result as? Bool) ?? false
+            self.hasLoginForm = found
+            self.loginChoices = found ? PasswordVault.shared.logins(for: self.webView.url?.host ?? "") : []
+        }
+    }
+
+    func webView(_ webView: WKWebView,
+                 decidePolicyFor navigationResponse: WKNavigationResponse,
+                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        if !navigationResponse.canShowMIMEType {
+            decisionHandler(.download)
+            return
+        }
+        if let http = navigationResponse.response as? HTTPURLResponse,
+           let disposition = http.value(forHTTPHeaderField: "Content-Disposition"),
+           disposition.lowercased().hasPrefix("attachment") {
+            decisionHandler(.download)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        DownloadManager.shared.attach(download)
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        DownloadManager.shared.attach(download)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

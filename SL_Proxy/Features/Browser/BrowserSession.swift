@@ -11,6 +11,7 @@ enum BrowserPref {
     static let spoofGPS = "browser.spoofGPS"
     static let webRTC = "browser.protectWebRTC"
     static let timezone = "browser.matchTimezone"
+    static let savePasswords = "browser.savePasswords"
 }
 
 /// The open tabs and everything shared between them. Lives as long as the app, so tabs stay open
@@ -32,6 +33,8 @@ final class BrowserSession: ObservableObject {
     @Published var currentID: UUID?
     @Published var exitInfo: ExitLocation?
     @Published var isDetecting = false
+    @Published var toast: String?
+    @Published var pendingLogin: PendingLogin?
 
     private let defaults = UserDefaults.standard
     private var randomPreset: UserAgentPreset = BrowserSession.presets.randomElement() ?? .safariMobile
@@ -47,9 +50,16 @@ final class BrowserSession: ObservableObject {
             BrowserPref.desktop: false,
             BrowserPref.spoofGPS: true,
             BrowserPref.webRTC: true,
-            BrowserPref.timezone: true
+            BrowserPref.timezone: true,
+            BrowserPref.savePasswords: true
         ])
         appliedSignature = signature()
+        DownloadManager.shared.onEvent = { [weak self] message in
+            self?.showToast(message)
+        }
+        VaultMessageHandler.shared.onLogin = { [weak self] webView, host, username, password in
+            self?.offerToSave(from: webView, host: host, username: username, password: password)
+        }
     }
 
     var current: BrowserTab? {
@@ -136,6 +146,33 @@ final class BrowserSession: ObservableObject {
         tab.webView.reloadFromOrigin()
     }
 
+    // MARK: Messages and saved passwords
+
+    func showToast(_ message: String) {
+        toast = message
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            if self?.toast == message { self?.toast = nil }
+        }
+    }
+
+    /// Offers to save a login the page just sent (never from a private tab).
+    func offerToSave(from webView: WKWebView?, host: String, username: String, password: String) {
+        guard defaults.bool(forKey: BrowserPref.savePasswords) else { return }
+        if let tab = tabs.first(where: { $0.webView === webView }), tab.isPrivate { return }
+        if PasswordVault.shared.hasSame(host: host, username: username, newPassword: password) { return }
+        pendingLogin = PendingLogin(host: host, username: username, password: password)
+    }
+
+    /// Fills the saved login into the open page after Face ID or the passcode.
+    @MainActor
+    func fill(_ login: SavedLogin, in tab: BrowserTab) async {
+        let pageHost = PasswordVault.normalized(tab.webView.url?.host ?? "")
+        guard pageHost == login.host else { return }
+        let allowed = await PasswordVault.authenticate(reason: "Fill your saved password for \(login.host)")
+        guard allowed, let password = PasswordVault.shared.password(for: login) else { return }
+        tab.webView.evaluateJavaScript(VaultScripts.fillScript(username: login.username, password: password)) { _, _ in }
+    }
+
     // MARK: Settings
 
     /// Applies changed settings to every tab, and reloads the open page when something changed.
@@ -160,7 +197,7 @@ final class BrowserSession: ObservableObject {
 
     private func signature() -> String {
         [BrowserPref.userAgent, BrowserPref.customUA, BrowserPref.spoofGPS,
-         BrowserPref.webRTC, BrowserPref.timezone, BrowserPref.desktop]
+         BrowserPref.webRTC, BrowserPref.timezone, BrowserPref.desktop, BrowserPref.savePasswords]
             .map { "\(defaults.object(forKey: $0) ?? "")" }
             .joined(separator: "|")
     }
@@ -204,6 +241,13 @@ final class BrowserSession: ObservableObject {
 
     private func install(on controller: WKUserContentController) {
         controller.removeAllUserScripts()
+        controller.removeScriptMessageHandler(forName: VaultMessageHandler.name)
+        if defaults.bool(forKey: BrowserPref.savePasswords) {
+            controller.add(VaultMessageHandler.shared, name: VaultMessageHandler.name)
+            controller.addUserScript(WKUserScript(source: VaultScripts.capture,
+                                                  injectionTime: .atDocumentStart,
+                                                  forMainFrameOnly: true))
+        }
         var sources: [String] = []
         if defaults.bool(forKey: BrowserPref.webRTC) { sources.append(ExitLocation.webRTCScript) }
         if let info = exitInfo {

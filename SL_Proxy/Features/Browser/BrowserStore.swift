@@ -83,6 +83,18 @@ final class BrowserStore: ObservableObject {
         save()
     }
 
+    func removeHistory(_ id: UUID) {
+        history.removeAll { $0.id == id }
+        save()
+    }
+
+    /// Removes everything visited on the same day as `day`.
+    func clearHistory(on day: Date) {
+        let calendar = Calendar.current
+        history.removeAll { calendar.isDate($0.date, inSameDayAs: day) }
+        save()
+    }
+
     /// Removes the history from `date` until now, or all of it when `date` is nil.
     func clearHistory(since date: Date? = nil) {
         if let date {

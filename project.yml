@@ -70,6 +70,9 @@ targets:
           - audio
           - unboundedTaskCompletion
         NSCameraUsageDescription: SL_Proxy uses the camera to scan QR codes for proxy configurations.
+        NSFaceIDUsageDescription: SL_Proxy uses Face ID to unlock your saved website passwords.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
         ITSAppUsesNonExemptEncryption: false
         # Live traffic statistics are read from the sing-box Clash API on loopback.
         NSAppTransportSecurity:
