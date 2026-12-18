@@ -386,6 +386,10 @@ struct AppSettings: Codable, Equatable {
     /// User-space build: keep the in-app proxy alive when the app is minimized (silent audio
     /// session + background task, see BackgroundKeepAlive).
     var keepAliveInBackground = true
+    /// Play the muted audio loop while running in the background. Switching it off saves power,
+    /// but then only the background task keeps the process alive, which needs iOS to honour the
+    /// private unboundedTaskCompletion mode (TrollStore installs).
+    var keepAliveAudio = true
     /// User-space build: while the loopback port is held, keep a delayed "SL_Proxy stopped"
     /// notification pending and push it back every few seconds. If iOS kills the app the push-backs
     /// stop and the notification fires, so the user knows cellular data is blocked (see
@@ -642,6 +646,7 @@ struct AppSettings: Codable, Equatable {
         autoConnectOnLaunch = try c.decodeIfPresent(Bool.self, forKey: .autoConnectOnLaunch) ?? autoConnectOnLaunch
         logLevel = try c.decodeIfPresent(String.self, forKey: .logLevel) ?? logLevel
         keepAliveInBackground = try c.decodeIfPresent(Bool.self, forKey: .keepAliveInBackground) ?? keepAliveInBackground
+        keepAliveAudio = try c.decodeIfPresent(Bool.self, forKey: .keepAliveAudio) ?? keepAliveAudio
         engineWatchdog = try c.decodeIfPresent(Bool.self, forKey: .engineWatchdog) ?? engineWatchdog
         localProxyPort = try c.decodeIfPresent(Int.self, forKey: .localProxyPort) ?? localProxyPort
         localProxyPortFallback = try c.decodeIfPresent(Bool.self, forKey: .localProxyPortFallback) ?? localProxyPortFallback

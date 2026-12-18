@@ -654,7 +654,11 @@ final class TunnelController: ObservableObject {
     private func syncKeepAlive() {
         let holdsPort = status == .running || (status == .stopped && passthroughActive)
         if holdsPort && settings.value.keepAliveInBackground {
-            keepAlive.start()
+            // A changed audio choice takes effect here, at the next state change.
+            if keepAlive.isActive && keepAlive.usesAudio != settings.value.keepAliveAudio {
+                keepAlive.stop()
+            }
+            keepAlive.start(useAudio: settings.value.keepAliveAudio)
         } else {
             keepAlive.stop()
         }

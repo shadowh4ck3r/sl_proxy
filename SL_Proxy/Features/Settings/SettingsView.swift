@@ -159,6 +159,8 @@ private struct ProxyEngineSettingsView: View {
                 Section {
                     Toggle("Connect on launch", isOn: $settings.value.autoConnectOnLaunch)
                     Toggle("Keep running in background", isOn: $settings.value.keepAliveInBackground)
+                    Toggle("Play silent audio in background", isOn: $settings.value.keepAliveAudio)
+                        .disabled(!settings.value.keepAliveInBackground)
                     Toggle("Alert if SL_Proxy stops", isOn: $settings.value.engineWatchdog)
                     LabeledContent("Background keep-alive", value: tunnel.backgroundKeepAliveActive ? "Active" : "Off")
                     Picker("Log level", selection: $settings.value.logLevel) {
@@ -169,7 +171,7 @@ private struct ProxyEngineSettingsView: View {
                 } header: {
                     Text("Behaviour")
                 } footer: {
-                    Text("Keep running in background plays a muted silent track so iOS does not suspend the listener when you switch apps or lock the screen. Alert if SL_Proxy stops sends a notification if iOS closes the app, because the cellular profile cannot reach the proxy until you reopen SL_Proxy.")
+                    Text("Keep running in background plays a muted silent track so iOS does not suspend the listener when you switch apps or lock the screen. Alert if SL_Proxy stops sends a notification if iOS closes the app, because the cellular profile cannot reach the proxy until you reopen SL_Proxy. Turning the silent audio off uses much less power, but the proxy can only keep running in the background on installs where iOS honours the unbounded background task (TrollStore). If mobile data stops when you lock the phone, turn it back on.")
                         .font(.caption2)
                 }
             }

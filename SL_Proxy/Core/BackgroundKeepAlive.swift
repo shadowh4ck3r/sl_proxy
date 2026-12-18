@@ -15,6 +15,8 @@ import UIKit
 @MainActor
 final class BackgroundKeepAlive: ObservableObject {
     @Published private(set) var isActive = false
+    /// Whether the muted audio loop is part of the keep-alive (see `start(useAudio:)`).
+    private(set) var usesAudio = true
     /// Last audio session error, if any (surfaced in the engine log).
     @Published private(set) var lastProblem: String?
 
@@ -22,9 +24,12 @@ final class BackgroundKeepAlive: ObservableObject {
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     private var observers: [NSObjectProtocol] = []
 
-    func start() {
+    /// `useAudio: false` keeps only the background task: much less power, but it relies on iOS
+    /// honouring unboundedTaskCompletion. Otherwise the process is suspended after about 30 s.
+    func start(useAudio: Bool = true) {
         guard !isActive else { return }
         isActive = true
+        usesAudio = useAudio
         lastProblem = nil
         beginBackgroundTask()
         startAudio()
@@ -45,12 +50,16 @@ final class BackgroundKeepAlive: ObservableObject {
     // MARK: - Audio
 
     private func startAudio() {
+        guard usesAudio else { return }
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            // Ask for the largest audio buffer: the audio hardware wakes the CPU far less often.
+            try? session.setPreferredIOBufferDuration(0.1)
             try session.setActive(true)
             if player == nil {
-                let player = try AVAudioPlayer(data: Self.silentWAV(), fileTypeHint: AVFileType.wav.rawValue)
+                let player = try AVAudioPlayer(data: Self.silentWAV(seconds: 10, sampleRate: 8_000),
+                                               fileTypeHint: AVFileType.wav.rawValue)
                 player.numberOfLoops = -1
                 player.volume = 0
                 player.prepareToPlay()
