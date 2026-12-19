@@ -111,7 +111,9 @@ final class BrowserSession: ObservableObject {
     func openTab(_ address: String? = nil, isPrivate: Bool = false,
                  configuration: WKWebViewConfiguration? = nil) -> BrowserTab {
         let config = configuration ?? makeConfiguration(isPrivate: isPrivate)
-        if configuration != nil { install(on: config.userContentController) }
+        if configuration != nil {
+            install(on: config.userContentController, desktop: defaults.bool(forKey: BrowserPref.desktop))
+        }
         let tab = BrowserTab(configuration: config, isPrivate: isPrivate,
                              desktop: defaults.bool(forKey: BrowserPref.desktop), session: self)
         applyAgent(to: tab)
@@ -143,6 +145,7 @@ final class BrowserSession: ObservableObject {
     func toggleDesktop(_ tab: BrowserTab) {
         tab.desktopMode.toggle()
         applyAgent(to: tab)
+        refreshScripts()
         tab.webView.reloadFromOrigin()
     }
 
@@ -197,7 +200,8 @@ final class BrowserSession: ObservableObject {
 
     private func signature() -> String {
         [BrowserPref.userAgent, BrowserPref.customUA, BrowserPref.spoofGPS,
-         BrowserPref.webRTC, BrowserPref.timezone, BrowserPref.desktop, BrowserPref.savePasswords]
+         BrowserPref.webRTC, BrowserPref.timezone, BrowserPref.desktop, BrowserPref.savePasswords,
+         FingerprintShield.enabledKey, FingerprintShield.seedKey]
             .map { "\(defaults.object(forKey: $0) ?? "")" }
             .joined(separator: "|")
     }
@@ -231,15 +235,15 @@ final class BrowserSession: ObservableObject {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = isPrivate ? WKWebsiteDataStore.nonPersistent() : WKWebsiteDataStore.default()
         configuration.allowsInlineMediaPlayback = true
-        install(on: configuration.userContentController)
+        install(on: configuration.userContentController, desktop: defaults.bool(forKey: BrowserPref.desktop))
         return configuration
     }
 
     func refreshScripts() {
-        for tab in tabs { install(on: tab.webView.configuration.userContentController) }
+        for tab in tabs { install(on: tab.webView.configuration.userContentController, desktop: tab.desktopMode) }
     }
 
-    private func install(on controller: WKUserContentController) {
+    private func install(on controller: WKUserContentController, desktop: Bool = false) {
         controller.removeAllUserScripts()
         controller.removeScriptMessageHandler(forName: VaultMessageHandler.name)
         if defaults.bool(forKey: BrowserPref.savePasswords) {
@@ -249,10 +253,19 @@ final class BrowserSession: ObservableObject {
                                                   forMainFrameOnly: true))
         }
         var sources: [String] = []
+        var timeZoneSource: String?
         if defaults.bool(forKey: BrowserPref.webRTC) { sources.append(ExitLocation.webRTCScript) }
         if let info = exitInfo {
-            if defaults.bool(forKey: BrowserPref.timezone) { sources.append(info.spoofScript) }
+            if defaults.bool(forKey: BrowserPref.timezone) {
+                timeZoneSource = info.spoofScript
+                sources.append(info.spoofScript)
+            }
             if defaults.bool(forKey: BrowserPref.spoofGPS), info.hasCoordinates { sources.append(info.geoScript) }
+        }
+        // Last, so it can also make the scripts above look native and share the time zone with workers.
+        if let shield = FingerprintShield.script(userAgent: userAgentString(desktop: desktop), desktop: desktop,
+                                                 timeZoneScript: timeZoneSource) {
+            sources.append(shield)
         }
         for source in sources {
             controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart,

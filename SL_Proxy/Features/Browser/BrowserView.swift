@@ -706,6 +706,8 @@ private struct BrowserSettingsView: View {
     @AppStorage(BrowserPref.webRTC) private var webRTC = true
     @AppStorage(BrowserPref.timezone) private var matchTimezone = true
     @AppStorage(BrowserPref.savePasswords) private var savePasswords = true
+    @AppStorage(FingerprintShield.enabledKey) private var antiFingerprint = true
+    @State private var profileRenewed = false
     @State private var notice = ""
 
     var body: some View {
@@ -757,6 +759,13 @@ private struct BrowserSettingsView: View {
                     Toggle("Match time zone to the exit IP", isOn: $matchTimezone)
                     Toggle("WebRTC protection", isOn: $webRTC)
                     Toggle("Offer to save passwords", isOn: $savePasswords)
+                    Toggle("Anti-fingerprinting", isOn: $antiFingerprint)
+                    Button(profileRenewed ? "New profile created" : "New fingerprint profile") {
+                        FingerprintShield.newProfile()
+                        profileRenewed = true
+                    }
+                    .disabled(!antiFingerprint || profileRenewed)
+                    .tint(Brand.orange)
                     if let info = session.exitInfo {
                         LabeledContent("IP", value: info.ip)
                         if !info.place.isEmpty { LabeledContent("Location", value: info.place) }
@@ -777,7 +786,7 @@ private struct BrowserSettingsView: View {
                 } header: {
                     Text("Privacy")
                 } footer: {
-                    Text("Pages see the exit IP's position and time instead of yours. WebRTC protection allows only relayed connections, so video calls that need a direct link may not connect. With the proxy off, the lookup shows your real location.")
+                    Text("Pages see the exit IP's position and time instead of yours. WebRTC protection allows only relayed connections, so video calls that need a direct link may not connect. With the proxy off, the lookup shows your real location. Anti-fingerprinting adds tiny fixed noise to canvas and WebGL output, matches platform, touch and graphics to the active User-Agent, and keeps Web Workers consistent. A new profile gives a new fingerprint. Some canvas-based sites may look slightly different.")
                         .font(.caption2)
                 }
 
