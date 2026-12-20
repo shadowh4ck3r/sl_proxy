@@ -305,7 +305,7 @@ final class NodeStore: ObservableObject {
             }
         }
         // SOCKS5 / HTTP servers: do the real handshake with the credentials and fetch a URL through
-        // the proxy. A plain TCP connect to a gateway still succeeds after the account or session
+        // the proxy (the time returned is the TCP connect time). A plain TCP connect to a gateway still succeeds after the account or session
         // behind it has expired, which is how a dead server used to show a latency.
         if node.kind == .socks || node.kind == .http, !node.tls {
             return await LatencyTester.proxyRoundTrip(node: node) ?? -1

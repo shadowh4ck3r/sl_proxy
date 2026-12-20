@@ -11,7 +11,6 @@ struct AutoSwitchSettingsView: View {
     @EnvironmentObject private var nodes: NodeStore
     @EnvironmentObject private var tunnel: TunnelController
 
-    @State private var latencies: [UUID: Int?] = [:]   // nil = testing, missing = not tested
     @State private var isTesting = false
 
     var body: some View {
@@ -83,7 +82,7 @@ struct AutoSwitchSettingsView: View {
                                             .foregroundStyle(.secondary)
                                     }
                                     Spacer()
-                                    latencyBadge(for: node.id)
+                                    latencyBadge(for: node)
                                 }
                             }
                         }
@@ -102,7 +101,7 @@ struct AutoSwitchSettingsView: View {
                             .tint(Brand.orange)
                         }
                     } footer: {
-                        Text("Tap \"Test All\" to measure TCP connect latency to each node right now. The engine uses its own internal test during operation.")
+                        Text("Tap \"Test All\" to check every server for real: the app logs in with its credentials and fetches a test page through it, so dead or expired servers show timeout even when their gateway still accepts connections. The time shown is the connect time to the server; the connected server shows its full round trip. The engine uses its own internal test during operation.")
                     .font(.caption2)
                     }
                 }
@@ -124,9 +123,11 @@ struct AutoSwitchSettingsView: View {
     }
 
     @ViewBuilder
-    private func latencyBadge(for id: UUID) -> some View {
-        if let entry = latencies[id] {
-            if let ms = entry {
+    private func latencyBadge(for node: ProxyNode) -> some View {
+        if nodes.testingIDs.contains(node.id) {
+            ProgressView().scaleEffect(0.7)
+        } else if let ms = node.latencyMs {
+            if ms >= 0 {
                 Text("\(ms) ms")
                     .font(.caption.weight(.semibold))
                     .padding(.horizontal, 8)
@@ -134,7 +135,12 @@ struct AutoSwitchSettingsView: View {
                     .background(latencyColor(ms).opacity(0.18), in: Capsule())
                     .foregroundStyle(latencyColor(ms))
             } else {
-                ProgressView().scaleEffect(0.7)
+                Text("timeout")
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.red.opacity(0.18), in: Capsule())
+                    .foregroundStyle(Color.red)
             }
         } else {
             Text("--")
@@ -154,18 +160,8 @@ struct AutoSwitchSettingsView: View {
     private func runLatencyTest() async {
         isTesting = true
         defer { isTesting = false }
-        // Mark all as "testing" (nil)
-        for node in nodes.nodes { latencies[node.id] = .some(nil) }
-        await withTaskGroup(of: (UUID, Int?).self) { group in
-            for node in nodes.nodes {
-                group.addTask {
-                    let ms = await LatencyTester.measure(host: node.server, port: node.port)
-                    return (node.id, ms)
-                }
-            }
-            for await (id, ms) in group {
-                latencies[id] = .some(ms)
-            }
-        }
+        // Same probe as the Configs list: SOCKS login + generate_204 fetch through the server.
+        // Dead or expired servers come back as timeout, even when their gateway accepts TCP.
+        await nodes.testAll()
     }
 }

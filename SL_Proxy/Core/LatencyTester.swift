@@ -138,10 +138,12 @@ enum LatencyTester {
 
     // MARK: - Real proxy handshake (SOCKS5 / HTTP)
 
-    /// Full round trip through a SOCKS5 or HTTP proxy, in milliseconds: TCP connect, authentication
-    /// with the node's credentials, a CONNECT to `www.gstatic.com:80` and a `GET /generate_204`
-    /// through the tunnel. Nil when any step fails (bad or expired credentials, refused CONNECT, no
-    /// answer), so a dead server reads "timeout" like in V2Box.
+    /// Checks a SOCKS5 or HTTP proxy end to end and returns its TCP connect time in milliseconds.
+    /// The whole probe still has to pass: authentication with the node's credentials, a CONNECT to
+    /// `www.gstatic.com:80` and a `GET /generate_204` through the tunnel. Nil when any step fails
+    /// (bad or expired credentials, refused CONNECT, no answer), so a dead server reads "timeout"
+    /// like in V2Box. Only the connect time is returned, not the sum of the handshake round trips,
+    /// so the number matches the ping V2Box shows.
     static func proxyRoundTrip(node: ProxyNode, timeout: TimeInterval = 8) async -> Int? {
         guard node.kind == .socks || node.kind == .http else { return nil }
         return await withTaskGroup(of: Int?.self) { group in
@@ -175,6 +177,9 @@ private enum ProxyProbe {
 
         let started = DispatchTime.now()
         try await start(connection)
+        // The ping is the TCP connect time, taken right here. The login and the test request below
+        // only prove the server forwards traffic; they are not part of the number.
+        let connectMs = max(1, Int((DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds) / 1_000_000))
 
         if node.kind == .socks {
             try await socks5Connect(connection, node: node)
@@ -189,8 +194,7 @@ private enum ProxyProbe {
               let code = Int(head.split(separator: " ").dropFirst().first ?? ""),
               (200..<400).contains(code) else { throw Failure() }
 
-        let elapsed = DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds
-        return max(1, Int(elapsed / 1_000_000))
+        return connectMs
     }
 
     // MARK: Protocol steps
