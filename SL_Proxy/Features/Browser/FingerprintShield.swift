@@ -88,7 +88,23 @@ enum FingerprintShield {
         return Identity(vendor: vendor)
     }
 
-    private static func config(_ identity: Identity, noise: Bool, workers: Bool, tz: Bool,
+    /// Finds an IANA zone name ("America/New_York") inside the exit-IP time zone script.
+    private static func zoneID(in script: String?) -> String? {
+        guard let script,
+              let regex = try? NSRegularExpression(pattern: #"["']([A-Za-z]+(?:/[A-Za-z0-9_+\-]+)+)["']"#) else {
+            return nil
+        }
+        let range = NSRange(script.startIndex..., in: script)
+        for match in regex.matches(in: script, range: range) {
+            if let found = Range(match.range(at: 1), in: script) {
+                let id = String(script[found])
+                if TimeZone(identifier: id) != nil { return id }
+            }
+        }
+        return nil
+    }
+
+    private static func config(_ identity: Identity, noise: Bool, workers: Bool, tz: Bool, tzid: String?,
                                prelude: String?, frames: [String]?) -> String {
         let null = NSNull()
         let object: [String: Any] = [
@@ -104,6 +120,7 @@ enum FingerprintShield {
             "noise": noise,
             "workers": workers,
             "tz": tz,
+            "tzid": tzid ?? null,
             "prelude": prelude ?? null,
             "frameScripts": frames ?? null
         ]
@@ -115,21 +132,24 @@ enum FingerprintShield {
     /// `timeZoneScript` is the existing exit-IP time zone script, so workers can run the same one.
     /// `extraScripts` are the other page scripts (time zone, WebRTC, location); they are run again in
     /// iframes that are created from script (about:blank, srcdoc) so those frames get every override.
+    /// `timeZoneID` is the exit's IANA zone; when nil it is read out of `timeZoneScript`.
     static func script(userAgent: String?, desktop: Bool, timeZoneScript: String?,
-                       extraScripts: [String] = []) -> String? {
+                       extraScripts: [String] = [], timeZoneID: String? = nil) -> String? {
         let on = isEnabled
         let identity = on ? identity(userAgent: userAgent, desktop: desktop) : Identity()
         let tz = timeZoneScript != nil
+        let tzid = tz ? (timeZoneID ?? zoneID(in: timeZoneScript)) : nil
         let workers = tz || identity.platform != nil
         let hasIdentity = identity.platform != nil || identity.touchPoints != nil || identity.vendor != nil
             || identity.gpuVendor != nil || identity.screenWidth != nil
         guard on || workers || hasIdentity || !extraScripts.isEmpty else { return nil }
         var prelude: String?
         if workers {
-            let inner = config(identity, noise: false, workers: false, tz: tz, prelude: nil, frames: nil)
+            let inner = config(identity, noise: false, workers: false, tz: tz, tzid: tzid, prelude: nil, frames: nil)
             prelude = (timeZoneScript ?? "") + "\n" + template.replacingOccurrences(of: "__CONFIG__", with: inner)
         }
-        let outer = config(identity, noise: on, workers: workers, tz: tz, prelude: prelude, frames: extraScripts)
+        let outer = config(identity, noise: on, workers: workers, tz: tz, tzid: tzid, prelude: prelude,
+                           frames: extraScripts)
         return template.replacingOccurrences(of: "__CONFIG__", with: outer)
     }
 
@@ -137,22 +157,51 @@ enum FingerprintShield {
 (function () {
   var C = __CONFIG__;
   var G0 = typeof window !== "undefined" ? window : self;
-  var SYM = Symbol.for("sl.shield." + C.seed);
+  // Already-installed check shared between script instances: a registry symbol is passed to
+  // Function.prototype.toString, which a native one rejects. Nothing is stored on any global.
+  var PROBE = Symbol.for("sl.shield.probe");
+  var PROBE_TAG = "sl";
   var natives = new WeakMap();
   var origToString = Function.prototype.toString;
   var label = function (name) { return "function " + name + "() { [native code] }"; };
-  var fakeToString = ({ toString() { var t = natives.get(this); return t !== undefined ? t : origToString.call(this); } }).toString;
+
+  // Our own frames are named slx_*; they are removed from the stack of any error that passes through.
+  var scrub = function (e) {
+    try {
+      if (e && typeof e.stack === "string" && e.stack.indexOf("slx_") !== -1) {
+        var d = Object.getOwnPropertyDescriptor(e, "stack");
+        if (d && "value" in d) {
+          var kept = e.stack.split("\n").filter(function (l) { return l.indexOf("slx_") === -1; });
+          Object.defineProperty(e, "stack", { value: kept.join("\n"), writable: d.writable, enumerable: d.enumerable, configurable: d.configurable });
+        }
+      }
+    } catch (x) {}
+    return e;
+  };
+  var fakeToString = ({ slx_toString() {
+    "use strict";
+    if (this === PROBE) { return PROBE_TAG; }
+    var t = natives.get(this);
+    if (t !== undefined) { return t; }
+    try { return origToString.call(this); } catch (e) { throw scrub(e); }
+  } }).slx_toString;
+  Object.defineProperty(fakeToString, "name", { value: "toString", configurable: true });
   natives.set(fakeToString, label("toString"));
+
   var method = function (name, length, impl) {
-    var holder = { [name](...args) { return impl.apply(this, args); } };
-    var fn = holder[name];
+    var key = "slx_" + name;
+    var holder = { [key](...args) { try { return impl.apply(this, args); } catch (e) { throw scrub(e); } } };
+    var fn = holder[key];
+    Object.defineProperty(fn, "name", { value: name, configurable: true });
     Object.defineProperty(fn, "length", { value: length, configurable: true });
     natives.set(fn, label(name));
     return fn;
   };
   var getterFn = function (name, impl) {
-    var holder = { get [name]() { return impl.call(this); } };
-    var fn = Object.getOwnPropertyDescriptor(holder, name).get;
+    var key = "slx_" + name;
+    var holder = { get [key]() { try { return impl.call(this); } catch (e) { throw scrub(e); } } };
+    var fn = Object.getOwnPropertyDescriptor(holder, key).get;
+    Object.defineProperty(fn, "name", { value: "get " + name, configurable: true });
     natives.set(fn, "function get " + name + "() { [native code] }");
     return fn;
   };
@@ -160,8 +209,16 @@ enum FingerprintShield {
     var d = obj && Object.getOwnPropertyDescriptor(obj, key);
     if (!d || typeof d.value !== "function") { return; }
     var orig = d.value;
-    var fn = method(key, length === undefined ? orig.length : length, function () { return impl.call(this, orig, arguments); });
+    var fn = method(key, length === undefined ? orig.length : length, function slx_call() { return impl.call(this, orig, arguments); });
     Object.defineProperty(obj, key, { value: fn, writable: d.writable, configurable: d.configurable, enumerable: d.enumerable });
+  };
+  // Replaces an accessor but still runs the original getter first, so a wrong `this` throws the native error.
+  var replaceGetter = function (proto, key, value) {
+    var d = Object.getOwnPropertyDescriptor(proto, key);
+    var og = d && d.get;
+    if (!d && !(key in proto)) { return; }
+    var fn = getterFn(key, function slx_get() { if (og) { og.call(this); } return value; });
+    Object.defineProperty(proto, key, { get: fn, set: undefined, enumerable: d ? d.enumerable : true, configurable: d ? d.configurable : true });
   };
   var fixCtor = function (ctor, name, length) {
     if (typeof ctor !== "function") { return; }
@@ -195,17 +252,66 @@ enum FingerprintShield {
     return made;
   };
 
+  var installed = function (G) {
+    try { return G.Function.prototype.toString.call(PROBE) === PROBE_TAG; } catch (e) { return false; }
+  };
+
   var install = function (G) {
-    if (G[SYM]) { return; }
-    try { Object.defineProperty(G, SYM, { value: true }); } catch (e) { return; }
+    if (installed(G)) { return; }
     try {
       Object.defineProperty(G.Function.prototype, "toString", { value: fakeToString, writable: true, configurable: true, enumerable: false });
 
-      // Methods overridden by the time zone, WebRTC and location scripts: make them look native.
+      // Time zone: getTimezoneOffset is computed from the zone itself (shortOffset), so it always
+      // agrees with the spoofed zone, in the page, in workers and in iframes.
       if (C.tz) {
-        ["getTimezoneOffset", "getFullYear", "getMonth", "getDate", "getDay", "getHours", "getMinutes", "getSeconds",
+        var origGetTime = G.Date.prototype.getTime;
+        var fmt = null, fmtZone = null, shortOK = true;
+        var zoneId = function () {
+          if (C.tzid) { return C.tzid; }
+          try { return new G.Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch (e) { return null; }
+        };
+        var parseOffset = function (text) {
+          var m = /([+\-\u2212])(\d{1,2})(?::?(\d{2}))?/.exec(String(text));
+          if (!m) { return 0; }
+          var mins = parseInt(m[2], 10) * 60 + (m[3] ? parseInt(m[3], 10) : 0);
+          return m[1] === "+" ? mins : -mins;
+        };
+        var viaParts = function (zone, ms) {
+          var f = new G.Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" });
+          var o = {};
+          f.formatToParts(ms).forEach(function (p) { o[p.type] = parseInt(p.value, 10); });
+          var asUTC = G.Date.UTC(o.year, o.month - 1, o.day, o.hour === 24 ? 0 : o.hour, o.minute, o.second);
+          return Math.round((asUTC - Math.floor(ms / 1000) * 1000) / 60000);
+        };
+        var offsetMinutes = function (ms) {
+          var zone = zoneId();
+          if (!zone) { return null; }
+          if (shortOK) {
+            try {
+              if (!fmt || fmtZone !== zone) {
+                fmt = new G.Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "shortOffset" });
+                fmtZone = zone;
+              }
+              var parts = fmt.formatToParts(ms);
+              for (var i = 0; i < parts.length; i++) {
+                if (parts[i].type === "timeZoneName") { return parseOffset(parts[i].value); }
+              }
+            } catch (e) { shortOK = false; }
+          }
+          try { return viaParts(zone, ms); } catch (e) { return null; }
+        };
+        replace(G.Date.prototype, "getTimezoneOffset", function slx_tzo(orig, args) {
+          var t = origGetTime.call(this);
+          if (t !== t) { return NaN; }
+          var off = offsetMinutes(t);
+          if (off === null) { return orig.apply(this, args); }
+          return 0 - off;
+        }, 0);
+
+        // Methods overridden by the time zone script: make them look native.
+        ["getFullYear", "getMonth", "getDate", "getDay", "getHours", "getMinutes", "getSeconds",
          "toDateString", "toTimeString", "toString", "toLocaleString", "toLocaleDateString", "toLocaleTimeString"
-        ].forEach(function (k) { replace(G.Date.prototype, k, function (orig, args) { return orig.apply(this, args); }); });
+        ].forEach(function (k) { replace(G.Date.prototype, k, function slx_date(orig, args) { return orig.apply(this, args); }); });
         if (G.Intl) { fixCtor(G.Intl.DateTimeFormat, "DateTimeFormat", 0); }
       }
       ["RTCPeerConnection", "webkitRTCPeerConnection"].forEach(function (k) { if (G[k]) { fixCtor(G[k], k, 0); } });
@@ -217,13 +323,9 @@ enum FingerprintShield {
 
       // Device identity.
       var navProto = Object.getPrototypeOf(nav);
-      var define = function (key, value) {
-        if (!(key in navProto)) { return; }
-        Object.defineProperty(navProto, key, { get: getterFn(key, function () { return value; }), set: undefined, enumerable: true, configurable: true });
-      };
-      if (C.platform !== null) { define("platform", C.platform); }
+      if (C.platform !== null) { replaceGetter(navProto, "platform", C.platform); }
       if (C.touch !== null) {
-        define("maxTouchPoints", C.touch);
+        replaceGetter(navProto, "maxTouchPoints", C.touch);
         if (C.touch === 0) {
           try { delete G.TouchEvent; } catch (e) {}
           ["ontouchstart", "ontouchend", "ontouchmove", "ontouchcancel"].forEach(function (k) {
@@ -232,19 +334,15 @@ enum FingerprintShield {
           });
         }
       }
-      if (C.vendor !== null) { define("vendor", C.vendor); }
+      if (C.vendor !== null) { replaceGetter(navProto, "vendor", C.vendor); }
 
       // Screen size follows the desktop identity.
       if (C.screenW !== null && C.screenH !== null && G.screen) {
         var screenProto = Object.getPrototypeOf(G.screen);
-        var defScreen = function (key, value) {
-          if (!(key in screenProto)) { return; }
-          Object.defineProperty(screenProto, key, { get: getterFn(key, function () { return value; }), set: undefined, enumerable: true, configurable: true });
-        };
-        defScreen("width", C.screenW);
-        defScreen("height", C.screenH);
-        defScreen("availWidth", C.screenW);
-        defScreen("availHeight", C.availH !== null ? C.availH : C.screenH);
+        replaceGetter(screenProto, "width", C.screenW);
+        replaceGetter(screenProto, "height", C.screenH);
+        replaceGetter(screenProto, "availWidth", C.screenW);
+        replaceGetter(screenProto, "availHeight", C.availH !== null ? C.availH : C.screenH);
       }
 
       // Seeded noise: the same pixel position always gets the same tiny change for one profile,
@@ -289,20 +387,20 @@ enum FingerprintShield {
             return c;
           } catch (e) { return src; }
         };
-        replace(cprot, "getImageData", function (orig, args) {
+        replace(cprot, "getImageData", function slx_gid(orig, args) {
           var img = orig.apply(this, args);
           try { perturb(img.data, img.width, args[0] | 0, args[1] | 0); } catch (e) {}
           return img;
         }, 4);
         var hprot = G.HTMLCanvasElement.prototype;
         var origURL = hprot.toDataURL, origBlob = hprot.toBlob;
-        replace(hprot, "toDataURL", function (orig, args) { return origURL.apply(noisy(this), args); }, 0);
-        replace(hprot, "toBlob", function (orig, args) { return origBlob.apply(noisy(this), args); }, 1);
+        replace(hprot, "toDataURL", function slx_tdu(orig, args) { return origURL.apply(noisy(this), args); }, 0);
+        replace(hprot, "toBlob", function slx_tbl(orig, args) { return origBlob.apply(noisy(this), args); }, 1);
       }
       [G.WebGLRenderingContext, G.WebGL2RenderingContext].forEach(function (Ctx) {
         if (!Ctx || !Ctx.prototype) { return; }
         if (C.gpuVendor !== null || C.gpuRenderer !== null) {
-          replace(Ctx.prototype, "getParameter", function (orig, args) {
+          replace(Ctx.prototype, "getParameter", function slx_gp(orig, args) {
             var p = args[0];
             if (C.gpuVendor !== null && p === 37445) { return C.gpuVendor; }
             if (C.gpuRenderer !== null && p === 37446) { return C.gpuRenderer; }
@@ -310,7 +408,7 @@ enum FingerprintShield {
           }, 1);
         }
         if (C.noise) {
-          replace(Ctx.prototype, "readPixels", function (orig, args) {
+          replace(Ctx.prototype, "readPixels", function slx_rp(orig, args) {
             var r = orig.apply(this, args);
             var px = args[6];
             if (px && (px instanceof Uint8Array || px instanceof Uint8ClampedArray) && args[4] === 6408) {
@@ -326,13 +424,15 @@ enum FingerprintShield {
         var wrap = function (name) {
           var Orig = G[name];
           if (typeof Orig !== "function") { return; }
-          var Wrapped = function (url, options) {
+          var Wrapped = function slx_Wrapped(url, options) {
             if (!new.target) { return Orig.apply(this, arguments); }
             try {
               var type = (options && typeof options === "object" && options.type) || "classic";
               var abs = new G.URL(String(url), G.document.baseURI).href;
               return new Orig(bootFor(abs, type), options);
-            } catch (e) { return new Orig(url, options); }
+            } catch (e) {
+              try { return new Orig(url, options); } catch (e2) { throw scrub(e2); }
+            }
           };
           Wrapped.prototype = Orig.prototype;
           try { Object.defineProperty(Orig.prototype, "constructor", { value: Wrapped, writable: true, configurable: true, enumerable: false }); } catch (e) {}
@@ -354,7 +454,7 @@ enum FingerprintShield {
         };
         var ensure = function (win) {
           try {
-            if (!win || win[SYM]) { return; }
+            if (!win || installed(win)) { return; }
             void win.document;
             var scripts = C.frameScripts || [];
             for (var i = 0; i < scripts.length; i++) {
@@ -368,7 +468,7 @@ enum FingerprintShield {
           if (!d || !d.get) { return; }
           var origGetter = d.get;
           Object.defineProperty(IF, key, {
-            get: getterFn(key, function () {
+            get: getterFn(key, function slx_frame() {
               var v = origGetter.call(this);
               try {
                 if (v && inherits(this)) { ensure(key === "contentWindow" ? v : v.defaultView); }
