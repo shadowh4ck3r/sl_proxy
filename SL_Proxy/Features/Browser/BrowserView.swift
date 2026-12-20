@@ -54,6 +54,7 @@ private struct BrowserScreen: View {
     @State private var showClear = false
     @State private var showDownloads = false
     @State private var showPasswords = false
+    @State private var showCookies = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -72,6 +73,7 @@ private struct BrowserScreen: View {
         .onAppear { addressText = tab.urlString }
         .onChange(of: tab.urlString) { newValue in
             if !addressFocused { addressText = newValue }
+            PageZoom.apply(to: tab.webView)
         }
         .sheet(isPresented: $showTabs) { TabsSheet(session: session) }
         .sheet(isPresented: $showMenu) { menuSheet }
@@ -79,6 +81,7 @@ private struct BrowserScreen: View {
         .sheet(isPresented: $showHistory) { HistorySheet(tab: tab) }
         .sheet(isPresented: $showDownloads) { DownloadsSheet() }
         .sheet(isPresented: $showPasswords) { PasswordsSheet() }
+        .sheet(isPresented: $showCookies) { CookieManagerView(webView: tab.webView) }
         .alert("Save password?",
                isPresented: Binding(get: { session.pendingLogin != nil },
                                     set: { if !$0 { session.pendingLogin = nil } }),
@@ -266,6 +269,27 @@ private struct BrowserScreen: View {
                               systemImage: "arrow.down.circle")
                     }
                     Button { switchSheet { showPasswords = true } } label: { Label("Passwords", systemImage: "key") }
+                    Button { switchSheet { showCookies = true } } label: { Label("Cookies", systemImage: "birthday.cake") }
+                    Button {
+                        showMenu = false
+                        session.zoom(tab, direction: 1)
+                    } label: { Label("Zoom In", systemImage: "plus.magnifyingglass") }
+                    Button {
+                        showMenu = false
+                        session.zoom(tab, direction: -1)
+                    } label: { Label("Zoom Out", systemImage: "minus.magnifyingglass") }
+                    Button {
+                        showMenu = false
+                        session.resetZoom(tab)
+                    } label: { Label("Reset Zoom", systemImage: "1.magnifyingglass") }
+                    Button {
+                        showMenu = false
+                        Task { await session.translate(tab) }
+                    } label: { Label("Translate to \(PageTranslator.name(for: PageTranslator.target))", systemImage: "translate") }
+                    Button {
+                        showMenu = false
+                        session.showOriginal(tab)
+                    } label: { Label("Show Original", systemImage: "arrow.uturn.backward") }
                 }
                 Section {
                     Button(role: .destructive) { showClear = true } label: {

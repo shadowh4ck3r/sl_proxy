@@ -149,6 +149,40 @@ final class BrowserSession: ObservableObject {
         tab.webView.reloadFromOrigin()
     }
 
+    // MARK: Zoom and translation
+
+    func zoom(_ tab: BrowserTab, direction: Int) {
+        guard let host = tab.webView.url?.host, !host.isEmpty else { return }
+        let level = PageZoom.step(from: PageZoom.level(for: host), direction: direction)
+        PageZoom.save(level, for: host)
+        tab.webView.pageZoom = CGFloat(level)
+        showToast("Zoom \(Int((level * 100).rounded()))%")
+    }
+
+    func resetZoom(_ tab: BrowserTab) {
+        guard let host = tab.webView.url?.host, !host.isEmpty else { return }
+        PageZoom.save(1.0, for: host)
+        tab.webView.pageZoom = 1.0
+        showToast("Zoom 100%")
+    }
+
+    @MainActor
+    func translate(_ tab: BrowserTab) async {
+        showToast("Translating to \(PageTranslator.name(for: PageTranslator.target))…")
+        do {
+            try await PageTranslator.translate(tab.webView, to: PageTranslator.target)
+        } catch PageTranslator.Failure.noText {
+            showToast("No text to translate")
+        } catch {
+            showToast("Translation unavailable")
+        }
+    }
+
+    func showOriginal(_ tab: BrowserTab) {
+        PageTranslator.restore(tab.webView)
+        showToast("Original page restored")
+    }
+
     // MARK: Messages and saved passwords
 
     func showToast(_ message: String) {
@@ -262,9 +296,10 @@ final class BrowserSession: ObservableObject {
             }
             if defaults.bool(forKey: BrowserPref.spoofGPS), info.hasCoordinates { sources.append(info.geoScript) }
         }
-        // Last, so it can also make the scripts above look native and share the time zone with workers.
+        // Last, so it can also make the scripts above look native, share the time zone with workers,
+        // and re-run the same scripts inside script-created iframes.
         if let shield = FingerprintShield.script(userAgent: userAgentString(desktop: desktop), desktop: desktop,
-                                                 timeZoneScript: timeZoneSource) {
+                                                 timeZoneScript: timeZoneSource, extraScripts: sources) {
             sources.append(shield)
         }
         for source in sources {
