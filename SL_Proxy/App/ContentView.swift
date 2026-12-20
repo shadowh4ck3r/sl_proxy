@@ -8,7 +8,7 @@ struct ContentView: View {
     /// three stores it bridges to and started with them in `.task` below.
     @StateObject private var ota = OTAManager()
 
-    private enum AppTab: Hashable { case home, configs, rules, proxies, settings }
+    private enum AppTab: Hashable { case home, configs, rules, proxies, browser, settings }
 
     @State private var tab: AppTab = .home
 
@@ -64,6 +64,7 @@ struct ContentView: View {
             sidebarItem("Configs", "server.rack", .configs)
             sidebarItem("Rules", "arrow.triangle.branch", .rules)
             sidebarItem("Proxies", "globe", .proxies)
+            sidebarItem("Browser", "safari", .browser)
             sidebarItem("Settings", "gearshape", .settings)
             Spacer()
         }
@@ -98,6 +99,7 @@ struct ContentView: View {
         case .configs: ConfigsView()
         case .rules: RulesView()
         case .proxies: MarketView()
+        case .browser: BrowserView()
         case .settings: SettingsView()
         }
     }
