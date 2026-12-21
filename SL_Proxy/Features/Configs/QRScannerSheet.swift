@@ -106,7 +106,7 @@ final class ScannerViewController: UIViewController, AVCaptureMetadataOutputObje
     }
 
     private func configureSession() {
-        guard let device = AVCaptureDevice.default(for: .video),
+        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front) ?? AVCaptureDevice.default(for: .video),
               let input = try? AVCaptureDeviceInput(device: device),
               session.canAddInput(input) else {
             DispatchQueue.main.async { self.statusLabel.text = "No camera available on this device." }
