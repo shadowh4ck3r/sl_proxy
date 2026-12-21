@@ -1,34 +1,47 @@
 import AVFoundation
+import CoreImage
+import PhotosUI
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
+import Vision
 
-/// Camera sheet that imports the first proxy QR code it sees.
+/// Camera sheet that imports the first proxy QR code it sees. A QR code can also be read from a
+/// screenshot or photo in the Photo Library, a file, or an image on the clipboard.
+@MainActor
 struct QRScannerSheet: View {
     @EnvironmentObject private var nodes: NodeStore
     @Environment(\.dismiss) private var dismiss
     @State private var handled = false
+    @State private var showPhotoPicker = false
+    @State private var showFileImporter = false
+    @State private var notice: String?
 
     var body: some View {
         NavigationStack {
             ZStack {
-                QRScannerView { code in
-                    guard !handled else { return }
-                    handled = true
-                    let result = nodes.importText(code)
-                    nodes.toast = result.summary
-                    dismiss()
-                }
-                .ignoresSafeArea()
+                QRScannerView { code in finish(with: code) }
+                    .ignoresSafeArea()
 
-                VStack {
+                VStack(spacing: 10) {
                     Spacer()
+                    if let notice {
+                        Text(notice)
+                            .font(.footnote.weight(.medium))
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .transition(.opacity)
+                    }
                     Text("Point the camera at a proxy QR code")
                         .font(.footnote)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
                         .background(.ultraThinMaterial, in: Capsule())
-                        .padding(.bottom, 24)
+                    imageMenu
                 }
+                .padding(.bottom, 24)
+                .animation(.default, value: notice)
             }
             .navigationTitle("Scan QR code")
             .navigationBarTitleDisplayMode(.inline)
@@ -36,6 +49,159 @@ struct QRScannerSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
                 }
+            }
+        }
+        .sheet(isPresented: $showPhotoPicker) {
+            PhotoPicker(isPresented: $showPhotoPicker) { image in scan(image) }
+        }
+        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.image]) { result in
+            importFile(result)
+        }
+    }
+
+    private var imageMenu: some View {
+        Menu {
+            Button { showPhotoPicker = true } label: {
+                Label("Photo Library...", systemImage: "photo")
+            }
+            Button { showFileImporter = true } label: {
+                Label("Choose File...", systemImage: "folder")
+            }
+            Button { pasteImage() } label: {
+                Label("Paste Image from Clipboard", systemImage: "doc.on.clipboard")
+            }
+        } label: {
+            Label("Scan from Image", systemImage: "photo.on.rectangle")
+                .font(.footnote.weight(.semibold))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(.ultraThinMaterial, in: Capsule())
+        }
+    }
+
+    // MARK: Import
+
+    private func finish(with code: String) {
+        guard !handled else { return }
+        handled = true
+        nodes.toast = nodes.importText(code).summary
+        dismiss()
+    }
+
+    /// Reads every QR code in `image` and imports them.
+    private func scan(_ image: UIImage) {
+        Task {
+            let codes = await QRImageDecoder.decode(image)
+            guard !codes.isEmpty else {
+                showNotice("No QR code found in that image.")
+                return
+            }
+            finish(with: codes.joined(separator: "\n"))
+        }
+    }
+
+    private func pasteImage() {
+        guard let image = UIPasteboard.general.image else {
+            showNotice("There is no image on the clipboard.")
+            return
+        }
+        scan(image)
+    }
+
+    private func importFile(_ result: Result<URL, Error>) {
+        guard case .success(let url) = result else { return }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url), let image = UIImage(data: data) else {
+            showNotice("That file could not be opened as an image.")
+            return
+        }
+        scan(image)
+    }
+
+    private func showNotice(_ text: String) {
+        notice = text
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            if notice == text { notice = nil }
+        }
+    }
+}
+
+/// Finds QR codes in a picture (Vision first, Core Image as a second try).
+enum QRImageDecoder {
+    static func decode(_ image: UIImage) async -> [String] {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: decodeNow(image))
+            }
+        }
+    }
+
+    private static func decodeNow(_ image: UIImage) -> [String] {
+        guard let cgImage = upright(image) else { return [] }
+        var found: [String] = []
+        func add(_ text: String?) {
+            if let text, !text.isEmpty, !found.contains(text) { found.append(text) }
+        }
+
+        let request = VNDetectBarcodesRequest()
+        request.symbologies = [.qr]
+        try? VNImageRequestHandler(cgImage: cgImage, options: [:]).perform([request])
+        for case let observation as VNBarcodeObservation in request.results ?? [] {
+            add(observation.payloadStringValue)
+        }
+
+        if found.isEmpty {
+            let detector = CIDetector(ofType: CIDetectorTypeQRCode, context: nil,
+                                      options: [CIDetectorAccuracy: CIDetectorAccuracyHigh])
+            for case let feature as CIQRCodeFeature in detector?.features(in: CIImage(cgImage: cgImage)) ?? [] {
+                add(feature.messageString)
+            }
+        }
+        return found
+    }
+
+    /// The picture with its orientation applied, at its full pixel size.
+    private static func upright(_ image: UIImage) -> CGImage? {
+        if image.imageOrientation == .up, let cgImage = image.cgImage { return cgImage }
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = image.scale
+        format.opaque = false
+        let renderer = UIGraphicsImageRenderer(size: image.size, format: format)
+        return renderer.image { _ in image.draw(at: .zero) }.cgImage
+    }
+}
+
+/// Photo Library picker. It runs out of process, so it needs no photo permission.
+private struct PhotoPicker: UIViewControllerRepresentable {
+    @Binding var isPresented: Bool
+    let onImage: (UIImage) -> Void
+
+    func makeUIViewController(context: Context) -> PHPickerViewController {
+        var configuration = PHPickerConfiguration()
+        configuration.filter = .images
+        configuration.selectionLimit = 1
+        let picker = PHPickerViewController(configuration: configuration)
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ controller: PHPickerViewController, context: Context) {}
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    final class Coordinator: NSObject, PHPickerViewControllerDelegate {
+        private let parent: PhotoPicker
+        init(_ parent: PhotoPicker) { self.parent = parent }
+
+        func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+            let provider = results.first?.itemProvider
+            DispatchQueue.main.async { self.parent.isPresented = false }
+            guard let provider, provider.canLoadObject(ofClass: UIImage.self) else { return }
+            provider.loadObject(ofClass: UIImage.self) { object, _ in
+                guard let image = object as? UIImage else { return }
+                DispatchQueue.main.async { self.parent.onImage(image) }
             }
         }
     }
