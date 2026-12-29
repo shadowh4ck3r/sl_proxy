@@ -107,7 +107,7 @@ struct HomeView: View {
                         // Moved to Settings. The OTA flag `hide_home_chart` (default true) decides:
                         // set it to false in ui.json "flags" to show the chart here again.
                         if !ota.hidesHomeChart {
-                            TrafficCard(traffic: tunnel.traffic)
+                            TrafficCard(traffic: tunnel.traffic).onAppear { tunnel.trafficViewer(1) }.onDisappear { tunnel.trafficViewer(-1) }
                         }
                         if let error = tunnel.lastError {
                             errorCard(error)

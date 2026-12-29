@@ -46,7 +46,7 @@ struct SettingsView: View {
                     // Live speed and chart: moved here from Home (Home shows it again only when the
                     // OTA flag hide_home_chart is false in ui.json).
                     Section {
-                        TrafficCard(traffic: tunnel.traffic)
+                        TrafficCard(traffic: tunnel.traffic).onAppear { tunnel.trafficViewer(1) }.onDisappear { tunnel.trafficViewer(-1) }
                             .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                             .listRowBackground(Color.clear)
                     } header: {
