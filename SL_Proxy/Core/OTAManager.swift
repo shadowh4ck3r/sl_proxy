@@ -727,12 +727,19 @@ final class OTAManager: ObservableObject {
 
     // MARK: - Components, flags, modals
 
+    /// Components the app never shows, even when the server's ui.json still lists them: the Welcome
+    /// banner, the Smart routing toggle and the "Route everything" button (Rules already decide).
+    private static let retiredComponentIDs: Set<String> = [
+        "welcome-announcement", "smart-routing-toggle", "route-global"
+    ]
+
     func components(for placement: String) -> [OTAComponent] {
         let dismissed = Set(defaults.stringArray(forKey: Key.dismissed) ?? [])
         return (ui?.components ?? []).filter {
             ["banner", "card", "button", "toggle"].contains($0.type)
                 && ($0.placement ?? "home.top") == placement
                 && !dismissed.contains($0.id)
+                && !Self.retiredComponentIDs.contains($0.id)
                 && isActive($0)
         }
     }
