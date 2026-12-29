@@ -220,6 +220,29 @@ final class TunnelController: ObservableObject {
 
     var isConnected: Bool { status == .running }
 
+    // MARK: - Live traffic stream
+
+    private var trafficViewers = 0
+
+    /// Views that show live speed (the Settings chart, the Telemetry layout) report here while they
+    /// are on screen.
+    func trafficViewer(_ delta: Int) {
+        trafficViewers = max(0, trafficViewers + delta)
+        syncTraffic()
+    }
+
+    /// The live-speed stream (one Clash API reading per second) only runs while something reads it:
+    /// the Data Budget counter, or a speed display that is on screen. Otherwise it is stopped, so a
+    /// connected phone in a pocket does no per-second work for it.
+    func syncTraffic() {
+        guard isConnected else { return }
+        if settings.value.dataBudgetEnabled || trafficViewers > 0 {
+            traffic.start()
+        } else {
+            traffic.stop()
+        }
+    }
+
     var isTransitioning: Bool { status == .starting || status == .stopping }
 
     var statusText: String {
@@ -359,7 +382,7 @@ final class TunnelController: ObservableObject {
             status = .running
             activeServerName = node.name
             if !wasRunning || connectedSince == nil { connectedSince = Date() }
-            traffic.start()
+            syncTraffic()
             verifier.start(port: localPort)
             if shareHost != nil { clients.start() } else { clients.stop() }
             await syncPAC(perPort, shareHost: shareHost, sharePort: sharePort, localPort: localPort)
@@ -501,6 +524,7 @@ final class TunnelController: ObservableObject {
     /// the core is only restarted (after a short debounce) when the generated config or the PAC
     /// settings differ.
     func applyChanges() {
+        syncTraffic()
         syncKeepAlive()
         applyTask?.cancel()
         applyTask = Task { [weak self] in

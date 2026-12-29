@@ -252,7 +252,7 @@ struct TelemetryHomeView: View {
                     BrandLogo(height: 44)
                     statusPill
                     ActiveServerRow(showNodePicker: $showNodePicker)
-                    TelemetryMetrics(traffic: tunnel.traffic)
+                    TelemetryMetrics(traffic: tunnel.traffic).onAppear { tunnel.trafficViewer(1) }.onDisappear { tunnel.trafficViewer(-1) }
                     HomeErrorBanner()
                     bottom
                 }
