@@ -1,11 +1,44 @@
 import Charts
 import SwiftUI
 
-/// Live download/upload speeds with a rolling one-minute chart.
+/// Live download/upload speeds. `compact` shows just the two speeds in one slim row; the default
+/// adds the totals and a rolling one-minute chart.
 struct TrafficCard: View {
     @ObservedObject var traffic: TrafficMonitor
+    var compact = false
 
     var body: some View {
+        if compact {
+            compactBody
+        } else {
+            fullBody
+        }
+    }
+
+    private var compactBody: some View {
+        HStack(spacing: 10) {
+            compactStat("arrow.down.circle.fill", traffic.downloadSpeedText)
+            Divider().frame(height: 22)
+            compactStat("arrow.up.circle.fill", traffic.uploadSpeedText)
+        }
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity)
+        .glassCard()
+    }
+
+    private func compactStat(_ icon: String, _ value: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+                .foregroundStyle(Brand.gradient)
+            Text(value)
+                .font(.subheadline.monospacedDigit())
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var fullBody: some View {
         VStack(spacing: 14) {
             HStack {
                 stat("Download", traffic.downloadSpeedText, total: traffic.downloadTotalText, icon: "arrow.down.circle.fill")

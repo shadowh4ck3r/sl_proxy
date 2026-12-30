@@ -8,6 +8,7 @@ struct SettingsView: View {
     @EnvironmentObject private var tunnel: TunnelController
     @EnvironmentObject private var language: LanguageStore
     @State private var showAccount = false
+    @AppStorage("settings.showLiveTraffic") private var showLiveTraffic = true
 
     var body: some View {
         NavigationStack {
@@ -46,11 +47,21 @@ struct SettingsView: View {
                     // Live speed and chart: moved here from Home (Home shows it again only when the
                     // OTA flag hide_home_chart is false in ui.json).
                     Section {
-                        TrafficCard(traffic: tunnel.traffic).onAppear { tunnel.trafficViewer(1) }.onDisappear { tunnel.trafficViewer(-1) }
-                            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                            .listRowBackground(Color.clear)
+                        if showLiveTraffic {
+                            TrafficCard(traffic: tunnel.traffic, compact: true)
+                                .onAppear { tunnel.trafficViewer(1) }
+                                .onDisappear { tunnel.trafficViewer(-1) }
+                                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                                .listRowBackground(Color.clear)
+                        }
                     } header: {
-                        Text("Live Traffic")
+                        HStack {
+                            Text("Live Traffic")
+                            Spacer()
+                            Toggle("Live Traffic", isOn: $showLiveTraffic)
+                                .labelsHidden()
+                                .scaleEffect(0.8)
+                        }
                     }
 
                     Section {
